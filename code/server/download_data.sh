@@ -46,8 +46,14 @@ fetch_zip() {  # name url target_dir
   log "$name: $(awk -v b="$bytes" 'BEGIN{printf "%.2f GB", b/1e9}') zip → $target"
   [ "$DRY_RUN" = 1 ] && return
   mkdir -p "$DEST/_zips" "$target"
-  curl -L --fail --retry 5 --retry-delay 10 -C - -o "$zip" "$url"
-  local got; got=$(wc -c < "$zip" | tr -d ' ')
+  local got=0; [ -f "$zip" ] && got=$(wc -c < "$zip" | tr -d ' ')
+  if [ "$bytes" -gt 0 ] && [ "$got" -eq "$bytes" ]; then
+    log "$name: zip은 이미 다 받음, 압축 해제로 넘어감"
+  else
+    [ "$got" -gt 0 ] && log "$name: 받다 만 zip 발견 ($(awk -v b="$got" 'BEGIN{printf "%.2f GB", b/1e9}')), 이어서 받음"
+    curl -L --fail --retry 5 --retry-delay 10 -C - -o "$zip" "$url"
+  fi
+  got=$(wc -c < "$zip" | tr -d ' ')
   if [ "$bytes" -gt 0 ] && [ "$got" -ne "$bytes" ]; then
     log "$name: 크기 불일치 (받음 $got, 기대 $bytes). 다시 실행하면 이어서 받습니다."; exit 1
   fi
