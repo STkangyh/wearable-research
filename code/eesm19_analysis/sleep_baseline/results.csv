@@ -1,0 +1,18 @@
+task,model,acc,bacc,mf1,kappa,kappa_sub-019,kappa_sub-020
+2c W/S,"BiGRU (seq, 3-seed ens.)",0.922,0.853,0.866,0.733,0.734,0.73
+2c W/S,lgbm,0.924,0.859,0.871,0.742,0.76,0.727
+2c W/S,logreg,0.893,0.861,0.836,0.674,0.684,0.664
+2c W/S,scorer2 (inter-rater ceiling),0.991,0.988,0.985,0.969,,
+2c W/S,threshold,0.822,0.684,0.693,0.386,0.348,0.409
+3c W/NREM/REM,"BiGRU (seq, 3-seed ens.)",0.659,0.651,0.626,0.405,0.466,0.368
+3c W/NREM/REM,lgbm,0.728,0.637,0.64,0.462,0.469,0.457
+3c W/NREM/REM,logreg,0.646,0.661,0.619,0.401,0.411,0.392
+3c W/NREM/REM,scorer2 (inter-rater ceiling),0.97,0.962,0.961,0.941,,
+4c W/Light/Deep/REM,"BiGRU (seq, 3-seed ens.)",0.59,0.599,0.584,0.417,0.436,0.403
+4c W/Light/Deep/REM,lgbm,0.639,0.586,0.596,0.449,0.472,0.428
+4c W/Light/Deep/REM,logreg,0.55,0.591,0.557,0.378,0.362,0.39
+4c W/Light/Deep/REM,scorer2 (inter-rater ceiling),0.906,0.935,0.909,0.864,,
+5c W/N1/N2/N3/REM,"BiGRU (seq, 3-seed ens.)",0.516,0.499,0.485,0.37,0.367,0.374
+5c W/N1/N2/N3/REM,lgbm,0.571,0.506,0.51,0.413,0.45,0.382
+5c W/N1/N2/N3/REM,logreg,0.489,0.501,0.476,0.349,0.337,0.357
+5c W/N1/N2/N3/REM,scorer2 (inter-rater ceiling),0.882,0.861,0.859,0.841,,
