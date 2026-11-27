@@ -6,7 +6,9 @@ FROM pytorch/pytorch:2.4.0-cuda12.1-cudnn9-devel
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
     PYTHONUNBUFFERED=1 \
-    TZ=Asia/Seoul
+    TZ=Asia/Seoul \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         curl ca-certificates git tmux htop unzip tzdata \

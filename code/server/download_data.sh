@@ -35,7 +35,8 @@ EESM19_SUBJECTS="${EESM19_SUBJECTS-sub-019 sub-020}"   # 빈 문자열이면 최
 log() { echo "[$(date '+%H:%M:%S')] $*"; }
 
 size_of() {  # 원격 파일 크기 (redirect 따라감)
-  curl -sIL --max-time 30 "$1" | tr -d '\r' | awk 'tolower($1)=="content-length:"{n=$2} END{print n+0}'
+  # 숫자로 바꾸지 않고 문자열 그대로 출력: Ubuntu 기본 awk(mawk)는 2^31이 넘는 수를 2.24944e+09로 출력함
+  curl -sIL --max-time 30 "$1" | tr -d '\r' | awk 'tolower($1)=="content-length:"{n=$2} END{print (n=="" ? 0 : n)}'
 }
 
 fetch_zip() {  # name url target_dir
