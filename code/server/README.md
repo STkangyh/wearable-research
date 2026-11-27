@@ -22,6 +22,7 @@ cd /data/test && git clone https://github.com/STkangyh/wearable-research.git
 전체(약 54 GB, 풀면 약 90 GB)는 실제 연구용 워크스페이스에서 받습니다. 테스트에서는 아래 세 가지만 확인합니다.
 
 ```bash
+tmux new -s dl                                 # 웹 터미널이 끊겨도 계속 받도록 먼저 tmux 안으로
 S=/data/test/wearable-research/code/server/download_data.sh
 DRY_RUN=1 bash $S                              # 출처 4곳 접근, 크기 (받는 양 0)
 bash $S wesad                                  # zip 받기·풀기·이어받기, 다운로드 속도 (2.2 GB)
