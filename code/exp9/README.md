@@ -89,3 +89,34 @@ class 비율은 조건 A 기준으로 sleep 60%, sedentary-awake 31%, active 7%�
 - **수면 중 W 해석**: 수면 데이터의 W는 "침대 안에서 깨어 있음"으로 보고 조건 A에서 sleep에 넣었습니다. sleep expert가 W를 직접 판단하기 때문입니다.
 - **Dataset shortcut 징후**: 그림에서 밤(BID) |acc| std 바닥이 약 0.001 g로, 낮(E4·폰)보다 낮습니다. 기기 noise floor 차이로 router가 데이터셋을 맞힐 수 있습니다. `dataset` 배열로 probe해서 확인합니다.
 - **반복 사용**: 낮 원본이 RealWorld 18 h + WESAD 24 h밖에 안 돼서, train 낮 736 h는 같은 구간을 여러 번 재사용합니다. test는 subject가 겹치지 않습니다.
+
+## 2. Dataset shortcut probe (`probe.py`)
+
+같은 context 안에서 window만 보고 데이터셋을 맞힐 수 있는지 봅니다. feature를 뽑아 LightGBM으로 학습하고, train subject로 학습해 test subject로 평가합니다. 같은 전처리로 router 조건 A도 학습해서, 완화책이 context 성능을 얼마나 깎는지 같이 봅니다.
+
+```bash
+python probe.py              # 조건별 최대 20,000 window. 결과: $DERIVED_ROOT/probe/
+python probe.py --cap 5000   # 빠르게 (Mac 약 3분)
+```
+
+Mac `data/`(EESM19 2명, `--cap 5000`) 결과입니다. 데이터셋 probe는 balanced accuracy로 0.5면 구분하지 못한다는 뜻이고, router는 macro F1입니다.
+
+| 전처리 | sleep: BID vs EESM19 | upright: RealWorld vs WESAD | lying-awake: RealWorld lying vs 수면 W | router A |
+|---|---|---|---|---|
+| 원본 | 0.999 | 1.000 | 0.929 | 0.985 |
+| \|acc\| feature만 | 0.991 | 0.997 | 0.872 | 0.977 |
+| 1/64 g 양자화 + \|acc\|만 | 0.952 | 0.834 | 0.761 | 0.932 |
+| noise 0.01 g + \|acc\|만 | 0.890 | 0.849 | 0.806 | 0.938 |
+| noise 0.02 g + \|acc\|만 | 0.845 | 0.817 | 0.810 | 0.923 |
+
+- **원본은 데이터셋을 거의 100% 구분합니다.** probe가 기댄 feature는 다음과 같습니다.
+  - BID vs EESM19: 정지 상태의 sample 간 차이 (noise floor)
+  - RealWorld vs WESAD: 값이 안 변한 비율 (E4의 1/64 g 양자화)
+  - lying: 축 평균 (기기를 차는 방향)
+- **router A도 양자화 흔적(`dy_zero`)에 gain의 24%를 씁니다.** "E4 = sedentary"를 배우고 있다는 뜻입니다.
+- **완화책을 다 써도 0.76–0.95가 남고, router F1은 약 5 point 떨어집니다.** 남은 차이에는 기기 말고도 사람, 환경, 프로토콜 차이가 섞여 있습니다. 특히 lying 과제는 낮에 지시받고 누운 것과 밤에 침대에서 깬 것이라 context 자체가 조금 다릅니다.
+- **router 평가에 반영할 것**:
+  - 전처리 기본값은 noise 0.01 g + 1/64 g 양자화, 입력은 \|acc\| 또는 random rotation augmentation으로 합니다.
+  - 점수는 데이터셋 holdout으로도 봅니다. 예를 들어 BID 밤만으로 학습하고 `test_eesm19`로 평가합니다.
+  - CNN router에서는 domain-adversarial loss를 비교합니다.
+  - 장기적으로는 HAR 데이터셋을 추가해 class마다 출처를 2곳 이상으로 만듭니다.
