@@ -99,24 +99,25 @@ python probe.py              # 조건별 최대 20,000 window. 결과: $DERIVED_
 python probe.py --cap 5000   # 빠르게 (Mac 약 3분)
 ```
 
-Mac `data/`(EESM19 2명, `--cap 5000`) 결과입니다. 데이터셋 probe는 balanced accuracy로 0.5면 구분하지 못한다는 뜻이고, router는 macro F1입니다.
+서버(EESM19 20명, 조건별 최대 20,000 window) 결과입니다. 데이터셋 probe는 balanced accuracy로 0.5면 구분하지 못한다는 뜻이고, router는 macro F1입니다. 전체 12가지 변형은 `probe/probe_results.csv`에 있습니다.
 
 | 전처리 | sleep: BID vs EESM19 | upright: RealWorld vs WESAD | lying-awake: RealWorld lying vs 수면 W | router A |
 |---|---|---|---|---|
-| 원본 | 0.999 | 1.000 | 0.929 | 0.985 |
-| \|acc\| feature만 | 0.991 | 0.997 | 0.872 | 0.977 |
-| 1/64 g 양자화 + \|acc\|만 | 0.952 | 0.834 | 0.761 | 0.932 |
-| noise 0.01 g + \|acc\|만 | 0.890 | 0.849 | 0.806 | 0.938 |
-| noise 0.02 g + \|acc\|만 | 0.845 | 0.817 | 0.810 | 0.923 |
+| 원본 | 0.999 | 1.000 | 0.922 | 0.985 |
+| \|acc\| feature만 | 0.993 | 0.997 | 0.846 | 0.980 |
+| 1/64 g 양자화 | 0.983 | 0.973 | 0.823 | 0.956 |
+| 1/64 g 양자화 + \|acc\|만 | 0.959 | 0.843 | 0.699 | 0.925 |
+| noise 0.01 g + \|acc\|만 | 0.860 | 0.849 | 0.773 | 0.921 |
+| noise 0.02 g + \|acc\|만 | 0.805 | 0.826 | 0.778 | 0.901 |
 
 - **원본은 데이터셋을 거의 100% 구분합니다.** probe가 기댄 feature는 다음과 같습니다.
   - BID vs EESM19: 정지 상태의 sample 간 차이 (noise floor)
   - RealWorld vs WESAD: 값이 안 변한 비율 (E4의 1/64 g 양자화)
   - lying: 축 평균 (기기를 차는 방향)
-- **router A도 양자화 흔적(`dy_zero`)에 gain의 24%를 씁니다.** "E4 = sedentary"를 배우고 있다는 뜻입니다.
-- **완화책을 다 써도 0.76–0.95가 남고, router F1은 약 5 point 떨어집니다.** 남은 차이에는 기기 말고도 사람, 환경, 프로토콜 차이가 섞여 있습니다. 특히 lying 과제는 낮에 지시받고 누운 것과 밤에 침대에서 깬 것이라 context 자체가 조금 다릅니다.
+- **router A도 양자화 흔적(`dy_zero`, `dz_zero`)에 gain의 32%를 씁니다.** "E4 = sedentary"를 배우고 있다는 뜻입니다.
+- **완화책을 다 써도 0.70–0.96이 남고, router F1은 6–8 point 떨어집니다.** noise와 양자화는 효과가 겹쳐서 같이 써도 더 나아지지 않습니다. 둘 다 \|acc\|만 쓸 때 효과가 커서, 축 방향 정보가 shortcut의 큰 부분입니다. 원본 router의 0.985에는 shortcut으로 부풀려진 몫이 들어 있습니다. 남은 차이에는 기기 말고도 사람, 환경, 프로토콜 차이가 섞여 있습니다. 특히 lying 과제는 낮에 지시받고 누운 것과 밤에 침대에서 깬 것이라 context 자체가 조금 다릅니다.
 - **router 평가에 반영할 것**:
-  - 전처리 기본값은 noise 0.01 g + 1/64 g 양자화, 입력은 \|acc\| 또는 random rotation augmentation으로 합니다.
+  - 전처리 기본값은 noise 0.01 g + \|acc\|입니다 (probe 0.77–0.86, router 0.921). CNN에서는 3축 + random rotation augmentation과 비교합니다.
   - 점수는 데이터셋 holdout으로도 봅니다. 예를 들어 BID 밤만으로 학습하고 `test_eesm19`로 평가합니다.
   - CNN router에서는 domain-adversarial loss를 비교합니다.
   - 장기적으로는 HAR 데이터셋을 추가해 class마다 출처를 2곳 이상으로 만듭니다.
