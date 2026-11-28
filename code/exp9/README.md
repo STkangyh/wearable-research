@@ -121,3 +121,40 @@ python probe.py --cap 5000   # 빠르게 (Mac 약 3분)
   - 점수는 데이터셋 holdout으로도 봅니다. 예를 들어 BID 밤만으로 학습하고 `test_eesm19`로 평가합니다.
   - CNN router에서는 domain-adversarial loss를 비교합니다.
   - 장기적으로는 HAR 데이터셋을 추가해 class마다 출처를 2곳 이상으로 만듭니다.
+
+## 3. Router 학습 (`router.py`, `r0.py`)
+
+| 이름 | 구조 | params | window당 MACs |
+|---|---|---|---|
+| R0 | feature 14–26개 + LightGBM (`r0.py`, 별도 프로세스) | 트리 300개 | 무시할 수준 |
+| R1 | tiny 1D-CNN | 15k | 0.6M |
+| R2 | ResNet1D (kernel 5, 8 block) | 320k | 6.9M |
+| R3 | R1 encoder + causal GRU(64) | 40k | 0.6M |
+| R4 | R2 encoder + causal GRU(64) | 355k | 7.0M |
+
+- **전처리 (`--prep`)**: `raw`(원본 3축), `nmag`(noise 0.01 g + \|acc\|), `rot`(noise 0.01 g + 3축, 학습 때 random rotation)
+- **holdout (`--holdout`)**: `eesm19`면 EESM19 window의 label을 학습에서 숨깁니다. 그래서 sleep은 BID로만 배우고, `test_eesm19`에서 다른 기기로 일반화되는지 봅니다.
+- **smoothing**: 평가 때 causal하게만 적용합니다. `hmm`(train 전이행렬로 forward filtering)과 `hyst`(30 s 연속일 때만 전환)이고, `switches_per_h`로 깜빡임도 같이 봅니다.
+- **validation**: epoch 선택용으로 train 하루의 10%를 씁니다. 이 하루들은 subject가 train과 겹칩니다.
+- **결과**: `router/results.csv`에 실행마다 행이 추가됩니다. 출처별 정확도(`acc_<dataset>`)도 들어 있어서, holdout 출처에서만 크게 떨어지면 shortcut으로 판단합니다.
+
+```bash
+python router.py                     # R0–R4 × raw,nmag,rot × none,eesm19 = 30 run
+python router.py --models R1 R3 --prep nmag --holdout eesm19
+python router.py --quick             # 동작 확인 (Mac MPS, 약 5분. 숫자는 의미 없음)
+```
+
+Mac에서는 LightGBM과 torch를 한 프로세스에 올리면 OpenMP 충돌로 segfault가 나서 R0를 `r0.py`로 분리했습니다.
+
+## 관련 pretrained 모델 (2026-11 조사)
+
+| 모델 | 입력 | 공개 | 9번과의 관계 |
+|---|---|---|---|
+| [ssl-wearables](https://github.com/OxWearables/ssl-wearables) `harnet10` (Oxford, UK Biobank 70만 person-day SSL) | 손목 3축, 30 Hz × 10 s, g | 가중치 공개, `torch.hub` | **router encoder 후보로 가장 잘 맞음.** 우리 window(32 Hz × 10 s)를 30 Hz로 바꾸면 그대로 들어감. ResNet이라 R2보다 큼. 상업 이용은 별도 license |
+| [asleep](https://github.com/OxWearables/asleep) (Oxford) | 손목 가속도, 30 s epoch | pip 패키지, 가중치 자동 다운로드 | sleep expert 비교 기준선 (W/REM/NREM). PSG 1,448박으로 학습 |
+| [Sensori](https://github.com/OxWearables/Sensori) (Oxford, 2026-08) | 손목 3축, 10 Hz, 하루 단위 (2880, 300, 3) | 가중치 공개 ([HF](https://huggingface.co/light156/Sensori)) | 24시간 맥락 encoder. 하루 단위라 실시간 router보다는 하루 요약 feature에 가까움 |
+| [PaPaGei](https://github.com/Nokia-Bell-Labs/papagei-foundation-model) (Nokia Bell Labs, ICLR 2025) | PPG | 가중치 공개 (Zenodo) | stress expert의 BVP encoder 후보. WESAD는 손목 E4 BVP라 맞춰 볼 만함 |
+| [Inertia-1](https://arxiv.org/abs/2607.06617) (2026-07) | 가속도 | 코드 공개, 가중치 확인 안 됨 | 참고 |
+| [OpenMHC](https://arxiv.org/abs/2607.16235) (2026) | 웨어러블 다중 신호 | Apple WBM·Google LSM-2 재구현 | 참고 |
+
+선행 연구로는 [SELF-CARE](https://arxiv.org/abs/2303.08215) (IEEE IoT-J 2023)가 가장 가깝습니다. 가속도로 context를 판단해 stress 분류기 branch를 고르고, 성능과 에너지의 trade-off를 넣었습니다. 9번은 여기에 sleep과 activity를 더한 24시간 버전이고 router 크기와 shortcut을 다룹니다. 이 차이를 분명히 써야 합니다.
