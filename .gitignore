@@ -10,3 +10,6 @@ __pycache__/
 .DS_Store
 # 개인 메모 (HANDOFF.md 원본 등)
 *.local.md
+
+# 9번 실험 중간 산출물 (code/exp9가 만듦)
+_derived/

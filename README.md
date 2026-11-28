@@ -15,7 +15,9 @@ wearable-research/
 ├── code/
 │   ├── eesm19_analysis/   EESM19 분석, sub-019 요약, IMU sleep staging baseline (sleep_baseline/)
 │   ├── overview/          데이터셋 구조 집계 스크립트
+│   ├── exp9/              9번 실험: 데이터 통일, 합성 하루, router window
 │   └── astrago_image/     Astrago GPU 서버용 Docker 이미지와 GPU 점검 스크립트
+├── _derived/           code/exp9가 만드는 중간 산출물. git 제외
 ├── _cache/                이전에 orca가 만든 9번 주제 중간 결과 (합성 하루, expert). git 제외
 ├── HANDOFF.md             이전 작업 맥락 정리 (아래 "경로 변경" 참고)
 └── README.md

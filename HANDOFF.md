@@ -165,7 +165,7 @@
 - 각 데이터셋 안에서 subject 단위로 train/test를 나눕니다.
 
 **단계**
-1. 데이터 통일 모듈과 합성 하루 생성기 ← **다음에 할 일**
+1. 데이터 통일 모듈과 합성 하루 생성기 — 완료 (`code/exp9/README.md`, 2026-11-28). **다음은 2번**
 2. expert 3개 학습 (sleep은 위 baseline을 BID로 확장)
 3. 기준선 3개: always-on (모든 expert 상시 실행), oracle routing (정답 context), learned router
 4. router: tiny CNN + HMM/hysteresis smoothing + confidence fallback
