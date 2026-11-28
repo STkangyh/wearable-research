@@ -41,7 +41,7 @@ export DATA_ROOT=/data/wearable/raw DERIVED_ROOT=/data/wearable/derived/exp9
 | WESAD | E4 wrist ACC 32 Hz, 1/64 g | ÷64. label 700 Hz → 32 Hz | `bvp` 64 Hz, `eda` 4 Hz, `temp` 4 Hz |
 | RealWorld | forearm 폰 ACC 50 Hz, m/s² | ÷9.81, 32 Hz. 중첩 zip은 part별 recording (`climbingup_2`) | |
 | BID | motion ~50 Hz, g | 32 Hz. **label 구간 ±30분만 사용** | `hr` (초, bpm) |
-| EESM19 | GENEActiv 100 Hz, g | 32 Hz. diary 기준 정수 시간 보정 (sub-019 ses-002, sub-020 ses-004는 +1 h) | |
+| EESM19 | GENEActiv 100 Hz, g | 32 Hz. PSG label 있는 ses-001~004만. diary 기준 정수 시간 보정 (sub-019 ses-002, sub-020 ses-004는 +1 h). 보정 근거는 summary의 `offset_note`, `acti_minus_session_h` | |
 
 ## 세부 label → router label
 
@@ -61,15 +61,18 @@ export DATA_ROOT=/data/wearable/raw DERIVED_ROOT=/data/wearable/derived/exp9
 - **구성**:
   - 낮 4 h: RealWorld bout 1–5분과 WESAD bout 3–10분을 50:50으로 섞습니다. 한 하루에는 RealWorld 1명, WESAD 1명만 씁니다.
   - 밤 6–8 h: BID의 label 시작부터 자릅니다.
-- **split**: 데이터셋마다 subject 단위로 75/25로 나눕니다 (`seed=0`).
-  - BID는 밤 1개당 하루 1개를 만듭니다.
-  - `test_eesm19`는 EESM19 8박에 test subject의 낮을 붙인 것으로, sleep의 cross-dataset 검증용입니다.
+- **split**: 데이터셋 4종 모두 subject 단위로 75/25로 나눕니다 (`seed=0`). 밤 1개당 하루 1개를 만듭니다.
+  - train의 밤은 BID train과 EESM19 train입니다. sleep 출처를 두 기기로 만들어 dataset shortcut을 줄이려는 것입니다.
+  - test의 밤은 BID test이고, `test_eesm19`는 EESM19 test subject의 밤입니다.
+  - label이 3 h 미만인 밤은 뺍니다 (`--min-night-labeled-h`).
+
+Mac `data/`(EESM19 2명) 기준 결과입니다. 서버에서 EESM19 20명을 받으면 EESM19 밤이 train 약 60박, `test_eesm19` 약 20박으로 늘어납니다.
 
 | split | 하루 | 시간 | window |
 |---|---|---|---|
-| train | 184 | 1,920 h | 691k |
-| test | 68 | 717 h | 258k |
-| test_eesm19 | 8 | 86 h | 31k |
+| train | 183 (BID 179, EESM19 4) | 1,926 h | 693k |
+| test | 67 | 709 h | 255k |
+| test_eesm19 | 4 | 43 h | 15k |
 
 class 비율은 조건 A 기준으로 sleep 60%, sedentary-awake 31%, active 7%입니다. 학습할 때 class-balanced sampling이 필요합니다.
 

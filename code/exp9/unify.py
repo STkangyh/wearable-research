@@ -102,35 +102,46 @@ def bid_one(subject, night):
 # ---------------- EESM19: GENEActiv 100 Hz g, PSG 30 s epoch (ses-001~004) ----------------
 EESM_MAP = {1: 0, 2: 4, 3: 1, 4: 2, 5: 3}   # 1=W 2=REM 3=N1 4=N2 5=N3 (추정 매핑), 7=artifact → -1
 
-def eesm19_jobs():
-    return [(s, ses) for s in ["sub-019", "sub-020"] for ses in [1, 2, 3, 4]
-            if (EESM_ROOT / s / f"ses-{ses:03d}").exists()]
+def eesm19_jobs():   # 받은 피험자 전부. PSG label은 ses-001~004에만 있음
+    return [(p.name, ses) for p in sorted(EESM_ROOT.glob("sub-*")) for ses in [1, 2, 3, 4]
+            if list((p / f"ses-{ses:03d}" / "beh").glob("*acq-acti_physio.tsv.gz"))
+            and list((p / f"ses-{ses:03d}" / "eeg").glob("*acq-scoring1_events.tsv"))]
 
 def _dn2dt(d):
     return dt.datetime.fromordinal(int(d)) + dt.timedelta(days=d % 1) - dt.timedelta(days=366)
 
 def _hour_offset(sub, ses, start):
     """sessions.tsv 시작 시각과 diary 'Start of recording' 손글씨 시각의 정수 시간 차 (label 안 씀)."""
-    diary = pd.read_csv(EESM_ROOT / sub / f"ses-{ses:03d}/eeg/{sub}_ses-{ses:03d}_task-sleep_acq-diary_events.tsv", sep="\t")
-    w = float(diary.loc[diary.trial_type == "Start of recording", "writtenTime"].iloc[0])
+    p = EESM_ROOT / sub / f"ses-{ses:03d}/eeg/{sub}_ses-{ses:03d}_task-sleep_acq-diary_events.tsv"
+    if not p.exists():
+        return 0, "diary 없음"
+    diary = pd.read_csv(p, sep="\t")
+    row = diary.loc[diary.trial_type == "Start of recording", "writtenTime"]
+    if row.empty or pd.isna(row.iloc[0]):
+        return 0, "diary에 Start of recording 없음"
+    w = float(row.iloc[0])
     hh = int(w); mm = int(round((w - hh) * 100))   # 22.4 → 22:40
     rec = _dn2dt(start)
+    if not (0 <= hh < 24 and 0 <= mm < 60):
+        return 0, f"diary 시각 해석 불가 ({w})"
     diff_h = ((rec - rec.replace(hour=hh, minute=mm)).total_seconds() / 3600 + 12) % 24 - 12
-    return int(round(diff_h))
+    return int(round(diff_h)), f"diary {hh:02d}:{mm:02d} vs sessions.tsv {rec:%H:%M}"
 
 def eesm19_one(sub, ses):
     tag = f"{sub}_ses-{ses:03d}"
     st = pd.read_csv(EESM_ROOT / sub / f"{sub}_sessions.tsv", sep="\t")
     start = float(st.loc[st.sessionNumber == ses, "sessionsStartTime"].iloc[0])
-    off_h = _hour_offset(sub, ses, start)
+    off_h, off_note = _hour_offset(sub, ses, start)
     a = pd.read_csv(EESM_ROOT / sub / f"ses-{ses:03d}/beh/{tag}_task-sleep_acq-acti_physio.tsv.gz", sep="\t", dtype=np.float64)
+    acti_minus_session_h = round(float((a.iloc[0, 0] - start) * 24), 2)   # 시각 점검용 (HANDOFF 3절)
     t = (a.iloc[:, 0].to_numpy() - start) * 86400.0 + off_h * 3600.0   # 보정된 recording start 기준 초
     g, y, valid = resample(t, a[["xacc", "yacc", "zacc"]].to_numpy(), fs_in=100)
     s1 = pd.read_csv(EESM_ROOT / sub / f"ses-{ses:03d}/eeg/{tag}_task-sleep_acq-scoring1_events.tsv", sep="\t")
     lut = np.full(16, -1, np.int16)
     for k, v in EESM_MAP.items(): lut[k] = v
     fine = epoch_labels(g, lut[s1.iloc[:, 2].to_numpy(np.int64)], onsets=s1.onset.to_numpy())
-    return save_rec("eesm19", sub, f"ses-{ses:03d}", y, valid, fine, t0=float(g[0]), offset_h=off_h, scorer="scoring1")
+    return save_rec("eesm19", sub, f"ses-{ses:03d}", y, valid, fine, t0=float(g[0]), offset_h=off_h, offset_note=off_note,
+                    acti_minus_session_h=acti_minus_session_h, scorer="scoring1")
 
 
 LOADERS = {"wesad": (wesad_jobs, wesad_one, 2),   # pkl 1개가 1 GB 가까이라 동시 2개까지
@@ -180,13 +191,14 @@ def summarize(ds):
         row = dict(subject=r["meta"]["subject"], rec=r["meta"]["rec"], hours=len(v) / FS / 3600,
                    valid_h=v.sum() / FS / 3600, labeled_h=(f >= 0).sum() / FS / 3600, mag_median=float(np.median(mag)))
         row.update({FINE[k]: (f == k).sum() / FS / 3600 for k in np.unique(f[f >= 0])})
-        for k in ("motion_start_minus_recstart_s", "offset_h", "label_len_ratio"):
+        for k in ("motion_start_minus_recstart_s", "offset_h", "offset_note", "acti_minus_session_h", "label_len_ratio"):
             if k in r["meta"]: row[k] = r["meta"][k]
         rows.append(row)
     df = pd.DataFrame(rows).fillna(0)
     df.to_csv(UNIFIED / f"summary_{ds}.csv", index=False)
     lab_cols = [c for c in df.columns if c not in ("subject", "rec", "hours", "valid_h", "labeled_h", "mag_median",
-                                                    "motion_start_minus_recstart_s", "offset_h", "label_len_ratio")]
+                                                    "motion_start_minus_recstart_s", "offset_h", "offset_note",
+                                                    "acti_minus_session_h", "label_len_ratio")]
     print(f"[{ds}] recordings {len(df)}, subjects {df.subject.nunique()}, 총 {df.hours.sum():.1f} h, "
           f"valid {df.valid_h.sum():.1f} h, labeled {df.labeled_h.sum():.1f} h, |acc| median {df.mag_median.median():.3f} g")
     print("   label별 시간(h): " + ", ".join(f"{c} {df[c].sum():.1f}" for c in lab_cols), flush=True)

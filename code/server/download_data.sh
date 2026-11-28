@@ -12,7 +12,9 @@
 #   wesad      WESAD (uni-siegen sciebo)                 2.2 GB → 약 17 GB
 #   realworld  RealWorld HAR 2016 (Uni Mannheim)         3.7 GB → 약 4 GB
 #   bid        BID Sleep (PhysioNet bidsleep-dataset)    6.4 GB → 약 28 GB, SHA256 검증
-#   eesm19     EESM19 sub-019, sub-020 (OpenNeuro S3)    약 39 GB (zip 없음)
+#   eesm19     EESM19 20명 (OpenNeuro S3, zip 없음)
+#              EESM19_FILES=label (기본): label 있는 밤(ses-001~004)의 actigraphy·scoring·diary만. 18명 추가분 약 3.2 GB
+#              EESM19_FILES=all: 피험자 폴더 전체 (EEG 포함, 1명당 6–24 GB)
 # MIMIC-BP는 9번에 쓰지 않아서 넣지 않았습니다.
 #
 # 같은 명령을 다시 실행하면 끝난 데이터셋은 건너뛰고, 받다 만 파일은 이어서 받습니다.
@@ -30,7 +32,8 @@ BID_URL="${BID_URL:-https://physionet.org/content/bidsleep-dataset/get-zip/1.0.1
 BID_DIR="a-multi-night-instantaneous-heart-rate-and-accelerometry-dataset-with-eeg-sleep-stage-labels-1.0.1"
 EESM19_S3="https://s3.amazonaws.com/openneuro.org"
 EESM19_DS="ds005185"
-EESM19_SUBJECTS="${EESM19_SUBJECTS-sub-019 sub-020}"   # 빈 문자열이면 최상위 파일만
+EESM19_SUBJECTS="${EESM19_SUBJECTS-$(printf 'sub-%03d ' $(seq 1 20))}"   # 빈 문자열이면 최상위 파일만
+EESM19_FILES="${EESM19_FILES:-label}"   # label | all
 
 log() { echo "[$(date '+%H:%M:%S')] $*"; }
 
@@ -67,11 +70,14 @@ fetch_zip() {  # name url target_dir
 
 fetch_eesm19() {
   local target="$DEST/eesm19" marker="$DEST/eesm19/.download_done"
-  if [ -f "$marker" ]; then log "eesm19: 이미 받음, 건너뜀 ($target)"; return; fi
+  local want="$EESM19_FILES $EESM19_SUBJECTS"   # 같은 설정으로 다 받은 적이 있을 때만 건너뜀
+  if [ -f "$marker" ] && [ "$(cat "$marker")" = "$want" ]; then log "eesm19: 이미 받음, 건너뜀 ($target)"; return; fi
   # S3 목록: 데이터셋 최상위 파일(README, participants.tsv, task-*.json 등) + 지정한 피험자 폴더 전체
-  python3 - "$EESM19_S3" "$EESM19_DS" "$target" "$DRY_RUN" $EESM19_SUBJECTS <<'PY'
+  python3 - "$EESM19_S3" "$EESM19_DS" "$target" "$DRY_RUN" "$EESM19_FILES" $EESM19_SUBJECTS <<'PY'
 import os, re, sys, subprocess, urllib.parse, urllib.request
-base, ds, target, dry, subjects = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5:]
+base, ds, target, dry, mode, subjects = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5], sys.argv[6:]
+# label 모드: sessions.tsv + PSG label 있는 ses-001~004의 actigraphy(beh/*acq-acti*)와 events tsv(scoring1·2, diary 등)
+LABEL = re.compile(r"/sub-\d+_sessions\.tsv$|/ses-00[1-4]/beh/[^/]*acq-acti[^/]*$|/ses-00[1-4]/eeg/[^/]*_events\.(tsv|json)$")
 
 def listing(prefix, delimiter=False):
     out, tok = [], None
@@ -87,9 +93,10 @@ def listing(prefix, delimiter=False):
 
 files = listing(f"{ds}/", delimiter=True)            # 최상위 파일만
 for s in subjects:
-    files += listing(f"{ds}/{s}/")
+    sub = listing(f"{ds}/{s}/")
+    files += sub if mode == "all" else [(k, n) for k, n in sub if LABEL.search(k)]
 total = sum(s for _, s in files)
-print(f"eesm19: {len(files)} files, {total/1e9:.1f} GB → {target}", flush=True)
+print(f"eesm19 ({mode}): {len(subjects)}명, {len(files)} files, {total/1e9:.1f} GB → {target}", flush=True)
 if dry: sys.exit(0)
 done = 0
 for i, (key, size) in enumerate(files, 1):
@@ -105,7 +112,7 @@ for i, (key, size) in enumerate(files, 1):
     print(f"  [{i}/{len(files)}] {done/1e9:.1f}/{total/1e9:.1f} GB  {key}", flush=True)
 PY
   [ "$DRY_RUN" = 1 ] && return
-  touch "$marker"
+  echo "$want" > "$marker"
   log "eesm19: 완료 ($(du -sh "$target" | cut -f1))"
 }
 

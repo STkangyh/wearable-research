@@ -45,7 +45,10 @@ bash /data/test/wearable-research/code/server/download_data.sh 2>&1 | tee -a /da
 | `wesad` | uni-siegen sciebo | 2.2 GB zip | 약 17 GB |
 | `realworld` | Uni Mannheim | 3.7 GB zip | 약 4 GB |
 | `bid` | PhysioNet `bidsleep-dataset` 1.0.1 (SHA256 검증) | 6.4 GB zip | 약 28 GB |
-| `eesm19` | OpenNeuro `ds005185` S3, sub-019·sub-020 | 41.7 GB (242 files) | 같음 |
+| `eesm19` | OpenNeuro `ds005185` S3, 20명. 기본 `EESM19_FILES=label`: label 있는 밤(ses-001~004)의 actigraphy·scoring·diary만 | 3.6 GB (357 files) | 같음 |
+
+EESM19 EEG까지 전부 받으려면 `EESM19_FILES=all`입니다 (1명당 6–24 GB, 20명 약 300 GB). 4번 주제(EEG teacher)를 할 때만 필요합니다.
+`/data/wearable/raw`에 sub-019·020 전체를 받아 둔 상태에서 다시 실행하면, 이미 있는 파일은 건너뛰고 나머지 18명의 label 파일만 받습니다.
 
 MIMIC-BP는 9번에 쓰지 않아서 넣지 않았습니다.
 

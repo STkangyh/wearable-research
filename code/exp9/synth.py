@@ -7,8 +7,11 @@
   python synth.py --day-minutes 360 --seed 1
 
 split (데이터셋마다 subject 단위):
-  train / test        BID, RealWorld, WESAD 각각 subject의 75% / 25%. 밤 1개당 하루 1개
-  test_eesm19         EESM19 8박 전부 + test subject의 낮. sleep의 cross-dataset 검증용
+  train / test        BID, RealWorld, WESAD, EESM19 각각 subject의 75% / 25%
+                      train 밤 = BID train + EESM19 train (sleep 출처를 두 기기로: dataset shortcut 완화)
+                      test 밤 = BID test. 밤 1개당 하루 1개
+  test_eesm19         EESM19 test subject의 밤 + test subject의 낮 (EESM19 쪽 성능을 따로 보려고)
+label이 min_night_labeled_h보다 적은 밤은 쓰지 않음 (예: EESM19 sub-005 ses-003은 1.8 h).
 한 하루 안의 낮은 RealWorld 1명 + WESAD 1명으로 구성 (한 사람의 하루를 흉내).
 """
 import argparse, json, random
@@ -18,7 +21,7 @@ from common import DERIVED, FS, RW_ACTS, list_recs, load_rec
 
 SYNTH = DERIVED / "synth"
 DEFAULT = dict(day_minutes=240.0, night_hours=[6.0, 8.0], realworld_bout_min=[1.0, 5.0],
-               wesad_bout_min=[3.0, 10.0], p_realworld=0.5, test_frac=0.25, seed=0)
+               wesad_bout_min=[3.0, 10.0], p_realworld=0.5, test_frac=0.25, min_night_labeled_h=3.0, seed=0)
 
 
 def rec_index():
@@ -31,18 +34,18 @@ def rec_index():
             if not len(lab):
                 continue
             idx.setdefault(ds, {}).setdefault(m["subject"], []).append(
-                dict(rec=m["rec"], n=m["n"], path=str(p), lab0=int(lab[0]), lab1=int(lab[-1]) + 1))
+                dict(rec=m["rec"], n=m["n"], path=str(p), lab0=int(lab[0]), lab1=int(lab[-1]) + 1, n_lab=len(lab)))
     return idx
 
 
 def make_splits(idx, test_frac, seed):
     sp = {}
-    for ds in ["bid", "realworld", "wesad"]:
-        subs = sorted(idx[ds])
+    for ds in ["bid", "realworld", "wesad", "eesm19"]:
+        subs = sorted(idx.get(ds, {}))
+        if not subs: sp[ds] = {"train": [], "test": []}; continue
         random.Random(f"{seed}-{ds}").shuffle(subs)
         k = max(1, round(len(subs) * test_frac))
         sp[ds] = {"train": sorted(subs[k:]), "test": sorted(subs[:k])}
-    sp["eesm19"] = {"train": [], "test": sorted(idx.get("eesm19", {}))}
     return sp
 
 
@@ -84,13 +87,15 @@ def make_day(rng, cfg, idx, rw_sub, wesad_sub, night_ds, night_sub, night_rec):
 
 def make_days(cfg, idx, sp):
     out = {}
-    plans = [("train", "bid", "train"), ("test", "bid", "test"), ("test_eesm19", "eesm19", "test")]
-    for j, (split, night_ds, day_split) in enumerate(plans):
+    plans = [("train", ["bid", "eesm19"], "train"), ("test", ["bid"], "test"), ("test_eesm19", ["eesm19"], "test")]
+    min_lab = cfg["min_night_labeled_h"] * 3600 * FS
+    for j, (split, night_dss, day_split) in enumerate(plans):
         rng = np.random.default_rng([cfg["seed"], j])
-        nights = [(s, r) for s in sp[night_ds][day_split] for r in idx.get(night_ds, {}).get(s, [])]
+        nights = [(nd, s, r) for nd in night_dss for s in sp[nd][day_split]
+                  for r in idx.get(nd, {}).get(s, []) if r["n_lab"] >= min_lab]
         rw = sp["realworld"][day_split]; we = sp["wesad"][day_split]
         days = []
-        for i, (s, r) in enumerate(nights):   # 낮 subject는 돌아가며 배정 (모든 subject가 고르게 쓰이게)
+        for i, (night_ds, s, r) in enumerate(nights):   # 낮 subject는 돌아가며 배정 (모든 subject가 고르게 쓰이게)
             days.append(dict(id=f"{split}_{i:03d}", **make_day(rng, cfg, idx, rw[i % len(rw)], we[(i * 7 + 3) % len(we)], night_ds, s, r)))
         out[split] = days
     return out
@@ -143,7 +148,9 @@ def main():
     for split, dd in days.items():
         (SYNTH / f"days_{split}.json").write_text(json.dumps(dd))
         h = sum(d["n"] for d in dd) / FS / 3600
-        print(f"{split}: {len(dd)} days, {h:.0f} h, 밤 subject {len({d['night'].split('/')[1] for d in dd})}명, "
+        nd = {}
+        for d in dd: nd.setdefault(d["night"].split("/")[0], set()).add(d["night"].split("/")[1])
+        print(f"{split}: {len(dd)} days, {h:.0f} h, 밤 " + ", ".join(f"{k} {len(v)}명" for k, v in nd.items()) + ", "
               f"RealWorld {sorted({d['rw_subject'] for d in dd})}, WESAD {sorted({d['wesad_subject'] for d in dd})}")
     print(f"→ {SYNTH}")
 
