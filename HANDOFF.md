@@ -21,7 +21,7 @@
 |---|---|---|
 | `wesad/WESAD/` | WESAD (S2–S17, S1·S12 없음) | 17 GB |
 | `realworld2016/` | RealWorld HAR (proband1–15) | 3.9 GB |
-| `eesm19/` | EESM19, sub-019·sub-020만 받음 (OpenNeuro ds005185, BIDS 구조) | 39 GB |
+| `eesm19/` | EESM19 (OpenNeuro ds005185, BIDS 구조). Mac은 sub-019·020 전체, Astrago 서버는 여기에 sub-001~018의 label 밤 actigraphy·scoring·diary 추가 (`code/server/`) | 39 GB (서버 42 GB) |
 | `multinight_hr_acc/a-multi-night-instantaneous-heart-rate-and-accelerometry-dataset-with-eeg-sleep-stage-labels-1.0.1/` | BID Sleep (Bidslab00–68, 47명) | 28 GB |
 | `mimic_bp/` | MIMIC-BP (`npy/`, split txt, read_data.py) | 5.2 GB |
 | `_overview/` | 데이터셋 구조 집계 스크립트 | |
@@ -53,7 +53,8 @@
 - forearm acc 기준 총 17.6 h입니다. activity당 약 10분이고 jumping만 약 1.6분입니다.
 
 ### EESM19 (Aarhus, ear-EEG sleep)
-- 전체 20명 중 sub-019, sub-020만 받았습니다. 1인당 16 session이고, PSG label은 ses-001부터 ses-004까지만 있습니다.
+- 전체 20명입니다. Mac에는 sub-019, sub-020 전체만 있고, 서버에는 20명 모두의 ses-001~004 actigraphy·scoring·diary가 있습니다 (EEG 원본은 019·020만).
+- 20명 모두 PSG label이 ses-001부터 ses-004까지만 있습니다. session 수는 사람마다 4–16개입니다.
 - actigraphy: `sub-XXX/ses-YYY/beh/*_acq-acti_physio.tsv.gz`
   - GENEActiv 100 Hz, 컬럼 `Times (datenum), xacc, yacc, zacc, light, temp, buttonPress`, 단위 g
 - scoring: `eeg/*_acq-scoring1_events.tsv`, `scoring2`. 30 s epoch이고 onset은 recording start 기준 초입니다.
@@ -68,6 +69,17 @@
     - ses-002는 서머타임 시작(2019-03-31) 직후이고, ses-015·016은 서머타임 종료(2020-10-25) 직후입니다. 기기 시계를 서머타임에 맞추지 않은 게 원인일 가능성이 큽니다 (추정).
     - part b(ses-005~016)는 diary 시각이 곧 세션 시작 시각이라, 보정할 대상은 actigraph 쪽입니다. ses-015·016은 actigraph 시각에서 1 h를 빼면 됩니다.
   - sub-020 ses-004: −1.00 h. ses-005: +0.32 h, ses-011: +0.44 h, ses-013: +0.21 h, ses-014: −1.54 h. 이쪽은 서머타임과 무관해 보입니다. sync 구간이나 움직임 기반으로 개별 확인이 필요합니다.
+- **20명 label 밤(ses-001~004) 80박 점검** (2026-11-28, 서버 `summary_eesm19.csv`):
+  - **1 h 보정한 밤 6개**: sub-013 ses-004, sub-014 ses-004, sub-017 ses-002, sub-018 ses-004, sub-019 ses-002, sub-020 ses-004
+    - 6박 모두 diary가 sessions.tsv보다 1 h 이르고, actigraph 시작도 sessions.tsv보다 1.00 h 안팎 이릅니다.
+    - 독립된 두 근거가 일치하므로 sessions.tsv가 1 h 늦게 기록된 것으로 보고 +1 h 보정했습니다.
+  - **분 단위로 어긋난 밤 3개 (보정 안 함)**:
+    - sub-013 ses-001: diary가 sessions.tsv보다 7분 이르고, actigraph는 8분 이릅니다.
+    - sub-015 ses-004: diary가 9분 이르고, actigraph는 10분 이릅니다.
+    - sub-007 ses-003: diary와 sessions.tsv는 같은데 actigraph가 16분 먼저 시작했습니다. 시계를 먼저 찬 것일 수 있습니다.
+    - 최대 약 20 epoch가 밀릴 수 있어서 sleep stage 정렬에는 영향이 있을 수 있습니다. router에는 영향이 작습니다. 정밀하게 맞추려면 EEG의 sync 구간이 필요합니다.
+  - **label이 짧은 밤**: sub-005 ses-003은 1.8 h뿐이라 합성 하루에서 뺐습니다 (label 3 h 미만 제외 규칙).
+  - 나머지 70박은 diary, sessions.tsv, actigraph 시작이 모두 6분 이내로 맞습니다.
 - **sub-019 밤별 품질 문제**:
   - ses-013: 04:50에 측정이 중단됐고(diary "Stoppede måling"), actigraph는 31초만 기록돼 사용할 수 없습니다.
   - ses-015: 02:20에 본인이 장비를 껐습니다("Slukkede udstyret"). 기상 기록이 없어 잘린 밤으로 처리해야 합니다.
