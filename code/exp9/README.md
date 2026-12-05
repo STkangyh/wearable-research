@@ -34,6 +34,7 @@ export DATA_ROOT=/data/wearable/raw DERIVED_ROOT=/data/wearable/derived/exp9
 | `stage1.py`, `stage1_torch.py` | hierarchical router 1단(항상 켜진 단계) 후보 비교. torch 후보는 별도 프로세스 |
 | `stage2.py`, `stage2_torch.py` | hierarchical router 2단(깨어 있을 때 3축) 후보 비교 |
 | `stage2_heads.py` | 2단을 still head·moving head로 따로 학습 (still은 RealWorld만 학습한 버전 포함), 1단과 연결 |
+| `axes.py`, `stage2_axes.py` | 기기별 축·부호 맞추기, still head의 기기 간 전이 실험 |
 
 ## 통일 포맷
 
@@ -271,6 +272,80 @@ python stage2.py --quick    # Mac 동작 확인
 - **encoder와 시간 모델 선택은 큰 차이를 내지 않습니다.** SSM은 GRU보다 낫지 않았고(학습도 6배 느림), μBi-ConvLSTM은 params가 적지만(6k vs 15k) 정확도도 낮습니다.
 - **1단 오류의 비용**: 1단이 정답일 때 5-class F1 0.944(feat3_ctx)가 실제 1단 R3와 연결하면 0.866으로 떨어집니다. 대부분 BID 밤중 W와 sleep의 혼동입니다(5절).
 - 3축 R3·R3s는 epoch마다 val F1이 0.73–0.90으로 흔들렸습니다(서버). 표는 val best epoch라 신경망 값이 낙관적일 수 있습니다.
+
+### 6-1. branch별 head를 따로 학습 (`stage2_heads.py`)
+
+still head(lying vs upright)는 방향을 보존하고, moving head(locomotion vs vigorous)는 방향을 무작위로 돌리거나 \|acc\|만 씁니다. still head는 RealWorld window만으로 학습한 버전(`_rw`, 같은 기기 안에서만 자세를 배우게)도 비교합니다.
+
+```bash
+python stage2_heads.py      # stage1.py, stage2.py를 먼저 돌려 두면 1단 연결 점수와 4-class 비교도 나옴
+```
+
+**서버 결과** (팀 split, val 49일. 괄호는 Mac 자체 split)
+
+| still head | 학습 | 같은 기기 안 still bacc | RealWorld lying / upright recall | BID W → lying | WESAD → upright |
+|---|---|---|---|---|---|
+| still_feat (3축 feature) | 전체 | 0.756 (0.764) | 0.80 / 0.71 | 0.98 | 0.86 |
+| **still_feat_rw** | RealWorld만 | **0.956** (0.832) | 0.99 / 0.92 | **0.62** | **0.47** |
+| still_grav (중력 방향 + \|acc\| std, leaf 3.1k) | 전체 | 0.684 (0.764) | 0.62 / 0.75 | 0.94 | 0.83 |
+| **still_grav_rw** | RealWorld만 | **0.937** (0.791) | 0.99 / 0.89 | 0.62 | 0.49 |
+| R1 still | 전체 | 0.536 (0.759) | 0.30 / 0.77 | 0.92 | 0.78 |
+| R1 still_rw | RealWorld만 | 0.703 (0.497) | 0.47 / 0.94 | 0.67 | 0.66 |
+| R3 still | 전체 | 0.462 (0.643) | **0.01** / 0.91 | 0.94 | 0.96 |
+| R3 still_rw | RealWorld만 | 0.799 (0.555) | 0.69 / 0.91 | 0.72 | 0.64 |
+
+| moving head | 전처리 | moving bacc (Mac) | rotation flip |
+|---|---|---|---|
+| moving_mag (\|acc\| feature) | 방향 무관 | 0.995 (0.965) | 0.1% |
+| R1 moving | 방향 보존 | 0.995 (0.943) | 38% |
+| **R1 moving** | 방향 무작위 | **0.999** (**0.977**) | **0.2%** |
+| R3 moving | 방향 무작위 | 0.998 (0.969) | 0.2% |
+
+연결 5-class F1(1단 R3 + still head + moving head): 가장 좋은 조합(R3 still + 방향 무작위 moving) 0.865, 1단이 정답이면 0.954. 4-class 하나짜리는 feat3_ctx 0.866, R3 0.857(6절).
+
+- **같은 기기 안에서는 lying vs upright가 풀리는 문제입니다.** RealWorld만으로 학습한 feature head는 같은 기기 안 0.956, 중력 방향 4개 값만 쓰는 작은 head도 0.937입니다. 자세 정보는 중력 방향에 충분히 들어 있습니다.
+- **그런데 다른 기기로 옮겨지지 않습니다.** 같은 head가 BID W를 lying으로 0.62, WESAD를 upright로 0.47만 맞힙니다. 폰(전완)에서 배운 "lying의 중력 방향"이 시계(손목)에서는 다른 축에 나타나기 때문으로 보입니다. **still branch의 근본 문제는 모델이 아니라 기기마다 다른 축 방향과 착용 위치입니다.**
+- **전체 데이터로 학습한 head는 기기를 배웁니다.** R3 still은 RealWorld lying의 1%만 lying으로 맞히면서(폰 = upright), BID·WESAD는 94–96% 맞힙니다.
+- **연결 5-class F1은 still branch를 고르는 데 쓰면 안 됩니다.** val의 still window 대부분이 BID·WESAD라서, 기기를 배운 R3 still이 가장 높은 점수(0.865)를 받습니다. still head는 같은 기기 안 지표와 기기별 recall로 골라야 합니다.
+- **moving head는 방향 무작위가 맞습니다.** 서버 val에서는 정확도가 모두 0.995 이상이라 차이가 작지만, 방향을 보존하면 회전에 예측의 38%가 바뀝니다(무작위는 0.2%). Mac에서는 정확도도 0.943 → 0.977로 올랐습니다.
+- 신경망 head의 epoch 선택은 전체 val still window의 F1로 합니다. `_rw` head에는 맞지 않는 기준이라 참고만 하세요.
+
+### 6-2. 기기별 축 맞추기 (`axes.py`, `stage2_axes.py`)
+
+6-1에서 RealWorld만으로 학습한 still head가 시계(BID, WESAD)로 옮겨지지 않은 원인이 기기마다 다른 축이라고 보고, 축을 맞춰 봤습니다.
+
+**기기별 축** (문서 + train 정지 구간 중력 방향)
+
+| 데이터셋 | 기기 | 전완 방향 | 값 부호 규칙 | 근거 |
+|---|---|---|---|---|
+| RealWorld | Android 폰 (전완) | x, +x = 손 쪽 | specific force (위 = +1 g) | 걷기·계단 x 평균 −0.90 |
+| WESAD | Empatica E4 (손목) | x (+x = USB 단자 쪽) | specific force | subject마다 정지 x 평균이 +0.7 또는 −0.7 (15명 중 5명 반대) → 차는 방향이 사람마다 다름 |
+| BID | Apple Watch (손목) | x (+x = crown 쪽, 왼손이면 손 쪽) | **반대** (화면이 위면 z = −1) | Apple 문서. 누운 자세 z 평균이 47명 중 45명 음수 |
+
+축을 맞춘 뒤(BID에 −1) 전완 기울기 |gx| 중앙값이 기기와 상관없이 자세별로 비슷합니다. lying은 BID 0.38, RealWorld 0.36이고, upright는 RealWorld 0.61, WESAD 0.70입니다. 다만 분포가 많이 겹칩니다(lying 90 percentile 0.64–0.75, upright 10 percentile 0.11–0.29).
+
+```bash
+python stage2_axes.py       # LightGBM만, Mac 약 1분
+```
+
+**RealWorld만으로 학습 → 시계로 전이** (Mac, val still window. BID·WESAD를 학습에 안 썼으므로 그 recall이 진짜 전이)
+
+| 변형 | 같은 기기 안 bacc | RealWorld lying / upright | BID W → lying | WESAD → upright | cross (네 recall 평균) |
+|---|---|---|---|---|---|
+| base (원래 축) | 0.822 | 0.94 / 0.70 | 0.589 | 0.326 | 0.640 |
+| canon (BID 부호만 맞춤) | 0.822 | 0.95 / 0.70 | **0.793** | 0.357 | 0.698 |
+| arm (부호·x축 둘레 회전에 무관한 feature) | **0.840** | 0.83 / 0.85 | 0.517 | **0.814** | 0.753 |
+| canon2 (+ WESAD x를 손 쪽으로)* | 0.810 | 0.92 / 0.70 | 0.795 | 0.626 | **0.760** |
+| canon_roll, canon2_xroll, arm_signed, arm_stump | 0.46–0.83 | | 0.49–0.70 | 0.65–0.85 | 0.59–0.74 |
+
+\* canon2의 WESAD 방향은 "앉아 있으면 손이 팔꿈치보다 낮다"는 가정으로 정했습니다. WESAD가 앉은 자세라는 것을 이용한 것이라 WESAD → upright 값은 순환 논리가 섞여 있습니다. E4 착용 방향 문서로 확인해야 합니다.
+
+- **축을 맞추면 RealWorld에서 배운 자세 규칙이 시계로 옮겨집니다.** cross가 0.640에서 0.75–0.76으로 오릅니다.
+- **Apple 부호를 맞추는 것만으로 BID W → lying이 0.59 → 0.79**입니다. 문서로 확인한 규칙이라 순환 논리가 없습니다. 전완 방향의 부호(누우면 손이 팔꿈치보다 높음)에 자세 정보가 있다는 뜻입니다.
+- **E4는 사람마다 차는 방향이 달라서 부호를 쓸 수 없습니다.** 부호에 무관한 feature(arm)로 바꾸면 WESAD → upright가 0.33 → 0.81로 오르지만, 대신 BID의 부호 정보도 버려서 BID가 0.52로 내려갑니다. 부호를 아는 기기(폰, Apple Watch)에는 부호 있는 feature를, 모르는 기기(E4)에는 부호 없는 feature를 쓰는 것이 맞아 보입니다.
+- **x축 둘레 회전까지 지우면 RealWorld 안 정확도가 떨어집니다**(canon2_xroll 0.66). 손목을 어떻게 돌리고 있는지(손바닥이 위인지 옆인지)에도 자세 정보가 있습니다.
+- **전체 데이터로 학습하면 축을 맞춰도 기기를 배웁니다.** RealWorld upright recall이 0.42–0.57로 낮고, BID·WESAD만 잘 맞힙니다. 학습 데이터에서 자세와 기기가 겹치는 한 축 맞추기만으로는 shortcut이 사라지지 않습니다.
+- 어떤 변형도 네 recall이 모두 0.8을 넘지는 못했습니다. 전완 기울기 분포가 자세끼리 많이 겹치고, BID W(침대에서 깨어 있음)에는 앉아 있는 시간도 섞여 있을 수 있습니다.
 
 ## 관련 pretrained 모델 (2026-11 조사)
 
