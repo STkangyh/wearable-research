@@ -39,7 +39,7 @@ import subprocess, sys
 import numpy as np, pandas as pd
 import torch, torch.nn as nn, torch.nn.functional as F
 from sklearn.metrics import f1_score
-from common import DERIVED, ROUTER
+from common import DERIVED, ROUTER, router_labels
 from synth import SYNTH
 from artifacts import augment_torch, SWAPS, CLIP
 
@@ -54,7 +54,8 @@ def load_split(split, cond, max_days=0):
     d = np.load(SYNTH / f"windows_{split}.npz")
     day = d["day"]
     keep = slice(None) if not max_days else slice(0, int(np.searchsorted(day, max_days)))   # day는 오름차순 저장
-    w = dict(X=d["X"][keep], y=d["y" + cond][keep].astype(np.int64), ds=d["dataset"][keep].astype(np.int64),
+    y = d["y" + cond] if "y" + cond in d.files else router_labels(d["fine"], cond)   # S1 등 windows.py 이후에 추가된 조건
+    w = dict(X=d["X"][keep], y=y[keep].astype(np.int64), ds=d["dataset"][keep].astype(np.int64),
              day=day[keep].astype(np.int64))
     u, start, cnt = np.unique(w["day"], return_index=True, return_counts=True)
     assert np.all(np.diff(start) > 0), "window가 day 순서대로 저장돼 있어야 함"
@@ -85,6 +86,9 @@ def prep(x, mode, train, group=None):
     if mode in ("art", "artn"):
         x = augment_torch(x, group, rotate=(mode == "art")) if train else x.clamp(-CLIP, CLIP)
         return x.transpose(1, 2).contiguous()
+    if mode == "magart":   # 흔적 augmentation 후 |acc| 1채널 (hierarchical 1단 후보, stage1.py)
+        x = augment_torch(x, group, rotate=False) if train else x.clamp(-CLIP, CLIP)
+        return x.norm(dim=-1, keepdim=True).transpose(1, 2).contiguous()
     if mode != "raw":
         x = x + NOISE * torch.randn_like(x)
     if mode == "rot" and train:
@@ -95,7 +99,7 @@ def prep(x, mode, train, group=None):
 
 
 def in_channels(mode):
-    return 1 if mode == "nmag" else 3
+    return 1 if mode in ("nmag", "magart") else 3
 
 
 # ---------------- 모델 ----------------

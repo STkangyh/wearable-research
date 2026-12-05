@@ -43,6 +43,12 @@ ROUTER = {
                   15: 2, 16: 2, 20: 2, 21: 2, 22: 2, 23: 2, 24: 2,
                   10: 3, 11: 3, 17: 3,
                   12: 4, 14: 4}},
+    # hierarchical router 1단 (Level 1 sleep/wake + Wake head still/moving를 합친 3-class).
+    # 조건 A와 달리 밤중 W는 wake → still (B의 lying-awake와 같음)
+    "S1": {"classes": ["sleep", "still", "moving"],
+           "map": {1: 0, 2: 0, 3: 0, 4: 0,
+                   0: 1, 13: 1, 15: 1, 16: 1, 20: 1, 21: 1, 22: 1, 23: 1, 24: 1,
+                   10: 2, 11: 2, 12: 2, 14: 2, 17: 2}},
 }
 
 

@@ -26,11 +26,12 @@ export DATA_ROOT=/data/wearable/raw DERIVED_ROOT=/data/wearable/derived/exp9
 
 | 파일 | 내용 |
 |---|---|
-| `common.py` | 경로, 세부 label(`FINE`), router label 매핑(`ROUTER` A/B), resampling |
+| `common.py` | 경로, 세부 label(`FINE`), router label 매핑(`ROUTER` A/B/S1), resampling |
 | `unify.py` | 데이터셋별 loader. `unified/<dataset>/<subject>__<rec>.npz` + `summary_<dataset>.csv` |
 | `synth.py` | subject 단위 split, 합성 하루 레시피, `Assembler`(레시피 → 신호) |
 | `artifacts.py` | 기기 흔적 augmentation(numpy·torch)과 swap test 변환 |
 | `windows.py` | 10 s window 배열, class 통계(`window_stats.csv`), 하루 그림 |
+| `stage1.py`, `stage1_torch.py` | hierarchical router 1단(항상 켜진 단계) 후보 비교. torch 후보는 별도 프로세스 |
 
 ## 통일 포맷
 
