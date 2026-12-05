@@ -244,32 +244,33 @@ Mac(자체 seed 42 split, val 50일)에서도 순위는 같았습니다 (R3 0.94
 
 2단은 깨어 있을 때만 켜지는 3축 단계입니다. still이면 lying / upright, moving이면 locomotion / vigorous를 나눕니다(`ROUTER["S2"]`). 학습 때 흔적 augmentation은 방향을 건드리지 않는 `artn`을 씁니다(자세가 곧 lying/upright 정보라서). `R3@art`만 방향까지 무작위로 돌린 대조군입니다.
 
-**still branch는 데이터셋과 거의 겹칩니다.** val에서 lying의 83%가 BID 밤중 W이고, upright의 90%가 WESAD입니다. 그래서 전체 lying vs upright 정확도(`still_bacc`)는 기기를 보고 맞혀도 높게 나옵니다. 같은 기기 안에서 비교할 수 있는 RealWorld lying vs sitting·standing(`rw_still_bacc`, val 8,262 window)을 핵심 지표로 봅니다.
+**still branch는 데이터셋과 거의 겹칩니다.** val에서 lying의 80%가 BID 밤중 W이고, upright의 90%가 WESAD입니다. 그래서 전체 lying vs upright 정확도(`still_bacc`)는 기기를 보고 맞혀도 높게 나옵니다. 같은 기기 안에서 비교할 수 있는 RealWorld lying vs sitting·standing(`rw_still_bacc`, 서버 val 7,862 window)을 핵심 지표로 봅니다.
 
 ```bash
 python stage2.py            # 전부 (torch 후보는 stage2_torch.py를 별도 프로세스로 먼저 실행). 1단 R3 결과가 있으면 연결 점수도
 python stage2.py --quick    # Mac 동작 확인
 ```
 
-**Mac 결과** (자체 seed 42 split, train 148일 → val 50일, 8 epoch. 깨어 있는 window 기준. 서버 결과로 바꿀 예정)
+**서버 결과** (팀 split, train 149일 → val 49일, 8 epoch. 깨어 있는 window 83,288개 기준)
 
-| 후보 | 보는 범위 | 크기 | 4-class F1 | still bacc | **RealWorld still bacc** | moving bacc | 1단 R3와 연결한 5-class F1 (1단 정답일 때) |
+| 후보 | 보는 범위 | 크기 | 4-class F1 | still bacc | **같은 기기 안 still bacc** (Mac) | moving bacc | 1단 R3와 연결한 5-class F1 (1단 정답일 때) |
 |---|---|---|---|---|---|---|---|
-| feat3 (LightGBM 300) | window 1개 | leaf 37k | 0.892 | 0.925 | 0.771 | 0.943 | 0.855 (0.930) |
-| feat3_ctx (+ 과거 5분) | 과거 5분 | leaf 37k | 0.900 | 0.930 | **0.789** | 0.954 | 0.859 (0.938) |
-| R1 TinyCNN | window 1개 | 15k, 0.59M MACs | 0.852 | 0.871 | 0.746 | 0.931 | 0.844 (0.916) |
-| R3 TinyCNN + GRU | 하루 | 40k, 0.61M MACs | **0.906** | 0.902 | 0.663 | 0.934 | **0.861** (0.947) |
-| R3s TinyCNN + SSM | 하루 | 27k, 0.60M MACs | 0.884 | 0.888 | 0.594 | 0.936 | 0.850 (0.928) |
-| B1 μBi-ConvLSTM | window 1개 | 6k, 0.47M MACs | 0.847 | 0.838 | 0.653 | 0.936 | 0.838 (0.903) |
-| B3 μBi-ConvLSTM + GRU | 하루 | 25k, 0.49M MACs | 0.892 | 0.865 | 0.542 | 0.916 | 0.847 (0.928) |
-| R3@art (방향도 무작위) | 하루 | 40k, 0.61M MACs | 0.809 | 0.709 | 0.526 | **0.977** | 0.778 (0.881) |
+| feat3 (LightGBM 300) | window 1개 | leaf 37k | 0.905 | 0.903 | 0.737 (0.771) | 0.995 | 0.862 (0.939) |
+| **feat3_ctx** (+ 과거 5분) | 과거 5분 | leaf 37k | **0.915** | **0.913** | **0.777** (0.789) | 0.995 | **0.866** (0.944) |
+| R1 TinyCNN | window 1개 | 15k, 0.59M MACs | 0.839 | 0.799 | 0.499 (0.746) | 0.997 | 0.826 (0.898) |
+| R3 TinyCNN + GRU | 하루 | 40k, 0.61M MACs | 0.904 | 0.871 | 0.446 (0.663) | 0.997 | 0.857 (0.941) |
+| R3s TinyCNN + SSM | 하루 | 27k, 0.60M MACs | 0.875 | 0.830 | 0.390 (0.594) | 0.996 | 0.836 (0.910) |
+| B1 μBi-ConvLSTM | window 1개 | 6k, 0.47M MACs | 0.863 | 0.811 | 0.494 (0.653) | 0.986 | 0.833 (0.906) |
+| B3 μBi-ConvLSTM + GRU | 하루 | 25k, 0.49M MACs | 0.904 | 0.862 | 0.431 (0.542) | 0.995 | 0.853 (0.938) |
+| R3@art (방향도 무작위) | 하루 | 40k, 0.61M MACs | 0.848 | 0.732 | 0.523 (0.526) | 0.997 | 0.807 (0.896) |
 
-- **하루를 보는 모델일수록 still branch에서 데이터셋을 배웁니다.** R3·B3는 WESAD를 upright로 99% 맞히지만, 같은 기기 안 lying vs upright는 0.54–0.66으로 우연(0.5)에 가깝습니다. "긴 착석 세션 = WESAD = upright", "밤 = BID = lying" 같은 맥락으로 맞히는 것으로 보입니다. 같은 기기 안 값은 feature 모델(0.77–0.79)이 가장 높습니다.
-- **encoder와 시간 모델 선택은 큰 차이를 내지 않습니다.** SSM은 GRU보다 낫지 않았고, μBi-ConvLSTM은 TinyCNN보다 params가 적지만(6k vs 15k) 정확도도 조금 낮습니다.
-- **방향 정보는 branch마다 역할이 반대입니다.** 방향을 무작위로 돌리면 still branch는 우연 수준(0.53)으로 떨어지지만, moving branch는 0.934 → 0.977로 가장 좋아집니다. still head는 방향을 쓰고, moving head는 방향에 무관하게(rotation augmentation) 학습하는 것이 맞아 보입니다.
-- **기기 흔적 swap flip은 신경망 모두 1% 이하**, feature 모델 2–5%입니다. rotation flip(60% 안팎)은 자세가 바뀌므로 정상입니다.
-- **1단 오류의 비용**: 1단이 정답일 때 5-class F1 0.947(R3)이 실제 1단 R3와 연결하면 0.861로 떨어집니다. 대부분 BID 밤중 W와 sleep의 혼동입니다(5절).
-- 3축 R3도 epoch마다 val F1이 0.75–0.91로 흔들렸습니다. 표는 val best epoch라 낙관적일 수 있습니다.
+- **신경망 still branch는 같은 기기 안에서 우연(0.5) 이하입니다.** R3 0.446, R3s 0.390, B3 0.431로, RealWorld 안에서는 lying과 upright를 거꾸로 맞히는 경향까지 있습니다. 자세 대신 기기를 보고 판단하는 것으로 보입니다(lying 학습 데이터의 80%가 BID 시계). 하루를 볼수록 더 나쁩니다(R1 0.50 → R3 0.45). Mac에서도 같은 경향이었고 서버에서 더 강했습니다.
+- **같은 기기 안 값은 feature 모델만 0.74–0.78입니다.** 연결 5-class F1도 feat3_ctx가 0.866으로 가장 높습니다(R3 0.857).
+- **신경망은 흔적 augmentation이 다루는 흔적에는 강합니다.** R3·B3의 gain·noise·양자화·low-pass flip은 0.5% 이하이고, feature 모델은 gain·noise에 4–6%입니다. 그런데도 같은 기기 안 자세 구분은 우연 수준이므로, augmentation이 다루지 않는 기기 차이(축 방향, 착용 위치)를 쓰는 것으로 보입니다.
+- **moving branch는 서버 val에서 모두 0.986–0.997로 차이가 없습니다.** Mac에서 본 "방향을 무작위로 돌리면 moving이 좋아진다"(0.934 → 0.977)는 서버에서 재현되지 않았습니다. 다만 방향을 보존한 R3는 rotation swap에서 locomotion 예측의 89%가 바뀌고, R3@art는 0.5%만 바뀝니다. 착용 방향이 다른 기기로 옮길 때는 방향 무작위 쪽이 안전합니다.
+- **encoder와 시간 모델 선택은 큰 차이를 내지 않습니다.** SSM은 GRU보다 낫지 않았고(학습도 6배 느림), μBi-ConvLSTM은 params가 적지만(6k vs 15k) 정확도도 낮습니다.
+- **1단 오류의 비용**: 1단이 정답일 때 5-class F1 0.944(feat3_ctx)가 실제 1단 R3와 연결하면 0.866으로 떨어집니다. 대부분 BID 밤중 W와 sleep의 혼동입니다(5절).
+- 3축 R3·R3s는 epoch마다 val F1이 0.73–0.90으로 흔들렸습니다(서버). 표는 val best epoch라 신경망 값이 낙관적일 수 있습니다.
 
 ## 관련 pretrained 모델 (2026-11 조사)
 
