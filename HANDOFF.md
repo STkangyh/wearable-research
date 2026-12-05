@@ -174,7 +174,7 @@
   - sleep stage(N1–N3, REM) → `sleep`
   - walking, running, climbing, jumping → `active`
   - sitting, standing, lying과 WESAD 전체 → `sedentary-awake`
-- 각 데이터셋 안에서 subject 단위로 train/test를 나눕니다.
+- 각 데이터셋 안에서 subject 단위로 train/val/test(약 60/20/20)를 나눕니다. EESM19는 전부 external test이고 학습·선정에 쓰지 않습니다 (팀 규칙, 2026-12-05 반영).
 
 **단계**
 1. 데이터 통일 모듈과 합성 하루 생성기 — 완료 (`code/exp9/README.md`, 2026-11-28). **다음은 2번**

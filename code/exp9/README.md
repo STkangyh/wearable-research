@@ -7,7 +7,7 @@
 ```bash
 cd code/exp9
 python unify.py      # 원본 → 통일 포맷. Mac 10 core 기준 약 10분, 결과 약 2 GB
-python synth.py      # split과 합성 하루 레시피 (JSON, 데이터 복사 없음)
+python synth.py      # split과 합성 하루 레시피 (JSON, 데이터 복사 없음). 팀 split 파일이 있으면 --split-file
 python windows.py --plot test_000   # window 파일 (약 1.9 GB) + 통계 + 하루 그림
 ```
 
@@ -61,18 +61,22 @@ export DATA_ROOT=/data/wearable/raw DERIVED_ROOT=/data/wearable/derived/exp9
 - **구성**:
   - 낮 4 h: RealWorld bout 1–5분과 WESAD bout 3–10분을 50:50으로 섞습니다. 한 하루에는 RealWorld 1명, WESAD 1명만 씁니다.
   - 밤 6–8 h: BID의 label 시작부터 자릅니다.
-- **split**: 데이터셋 4종 모두 subject 단위로 75/25로 나눕니다 (`seed=0`). 밤 1개당 하루 1개를 만듭니다.
-  - train의 밤은 BID train과 EESM19 train입니다. sleep 출처를 두 기기로 만들어 dataset shortcut을 줄이려는 것입니다.
-  - test의 밤은 BID test이고, `test_eesm19`는 EESM19 test subject의 밤입니다.
+- **split (팀 규칙, 2026-12-05부터)**: subject 단위로 나누고, 밤 1개당 하루 1개를 만듭니다.
+  - BID, RealWorld, WESAD는 train / val / test 약 60/20/20입니다. val과 test는 각각 `round(0.2 n)`명입니다 (BID 29/9/9, RealWorld·WESAD 9/3/3).
+  - **EESM19는 20명 전부 external test입니다.** 학습, 모델 선정, 전처리 선정에 쓰지 않습니다.
+  - 모델·전처리 선정은 val로만 하고, test와 `test_eesm19`는 선정이 끝난 설정의 최종 평가에만 씁니다.
+  - 팀 공용 split 파일이 있으면 `python synth.py --split-file <csv 또는 json>`으로 그대로 씁니다. CSV는 `dataset, subject, split` 열이고, split 이름은 `train / val / test / external_test`입니다. 파일이 없으면 seed 42로 같은 인원 수의 split을 직접 만듭니다. 이때 누가 어느 split에 들어가는지는 팀 파일과 다를 수 있습니다.
+  - 각 split의 밤은 같은 split의 BID입니다. `test_eesm19`는 EESM19 전원의 밤에 test subject의 낮을 붙입니다.
   - label이 3 h 미만인 밤은 뺍니다 (`--min-night-labeled-h`).
 
-Mac `data/`(EESM19 2명) 기준 결과입니다. 서버에서 EESM19 20명을 받으면 EESM19 밤이 train 약 60박, `test_eesm19` 약 20박으로 늘어납니다.
+Mac `data/`(EESM19 2명) 기준 결과입니다. 서버(EESM19 20명)에서는 `test_eesm19`가 약 80박으로 늘어납니다.
 
 | split | 하루 | 시간 | window |
 |---|---|---|---|
-| train | 183 (BID 179, EESM19 4) | 1,926 h | 693k |
-| test | 67 | 709 h | 255k |
-| test_eesm19 | 4 | 43 h | 15k |
+| train | 148 | 1,549 h | 558k |
+| val | 50 | 526 h | 189k |
+| test | 48 | 509 h | 183k |
+| test_eesm19 | 8 | 87 h | 31k |
 
 class 비율은 조건 A 기준으로 sleep 60%, sedentary-awake 31%, active 7%입니다. 학습할 때 class-balanced sampling이 필요합니다.
 
@@ -92,12 +96,19 @@ class 비율은 조건 A 기준으로 sleep 60%, sedentary-awake 31%, active 7%�
 
 ## 2. Dataset shortcut probe (`probe.py`)
 
-같은 context 안에서 window만 보고 데이터셋을 맞힐 수 있는지 봅니다. feature를 뽑아 LightGBM으로 학습하고, train subject로 학습해 test subject로 평가합니다. 같은 전처리로 router 조건 A도 학습해서, 완화책이 context 성능을 얼마나 깎는지 같이 봅니다.
+같은 context 안에서 window만 보고 데이터셋을 맞힐 수 있는지 봅니다. feature를 뽑아 LightGBM으로 학습하고, train subject로 학습해 val subject로 평가합니다. 같은 전처리로 router 조건 A도 학습해서, 완화책이 context 성능을 얼마나 깎는지 같이 봅니다.
 
 ```bash
-python probe.py              # 조건별 최대 20,000 window. 결과: $DERIVED_ROOT/probe/
-python probe.py --cap 5000   # 빠르게 (Mac 약 3분)
+python probe.py                  # 조건별 최대 20,000 window, train → val. 결과: $DERIVED_ROOT/probe/probe_results_val.csv
+python probe.py --cap 5000       # 빠르게 (Mac 약 3분)
+python probe.py --eval test      # 최종 보고용. 전처리 선정이 끝난 뒤에만
+python probe.py --diag-eesm19    # 진단용: BID vs EESM19 수면 과제 추가 (선정에 쓰지 않음)
 ```
+
+- 기본 과제는 upright(RealWorld vs WESAD)와 lying-awake(RealWorld lying vs BID W)입니다. EESM19는 external test 전용이라 lying-awake에서도 뺐습니다.
+- BID vs EESM19 수면 과제는 `--diag-eesm19`로만 켭니다. 켜면 EESM19 subject를 반으로 나눠, 반은 probe 학습에, 반은 평가에 씁니다. 이 값으로 전처리를 고르면 EESM19가 선정에 새어 들어가니 참고로만 봅니다. 수면 쪽 기기 일반화는 최종적으로 router의 `test_eesm19` 점수로 확인합니다.
+
+아래 표는 **이전 split**(75/25, EESM19 일부가 train, test로 평가) 기준 서버 결과입니다. 새 split으로 다시 재야 합니다.
 
 서버(EESM19 20명, 조건별 최대 20,000 window) 결과입니다. 데이터셋 probe는 balanced accuracy로 0.5면 구분하지 못한다는 뜻이고, router는 macro F1입니다. 전체 12가지 변형은 `probe/probe_results.csv`에 있습니다.
 
@@ -118,7 +129,7 @@ python probe.py --cap 5000   # 빠르게 (Mac 약 3분)
 - **완화책을 다 써도 0.70–0.96이 남고, router F1은 6–8 point 떨어집니다.** noise와 양자화는 효과가 겹쳐서 같이 써도 더 나아지지 않습니다. 둘 다 \|acc\|만 쓸 때 효과가 커서, 축 방향 정보가 shortcut의 큰 부분입니다. 원본 router의 0.985에는 shortcut으로 부풀려진 몫이 들어 있습니다. 남은 차이에는 기기 말고도 사람, 환경, 프로토콜 차이가 섞여 있습니다. 특히 lying 과제는 낮에 지시받고 누운 것과 밤에 침대에서 깬 것이라 context 자체가 조금 다릅니다.
 - **router 평가에 반영할 것**:
   - 전처리 기본값은 noise 0.01 g + \|acc\|입니다 (probe 0.77–0.86, router 0.921). CNN에서는 3축 + random rotation augmentation과 비교합니다.
-  - 점수는 데이터셋 holdout으로도 봅니다. 예를 들어 BID 밤만으로 학습하고 `test_eesm19`로 평가합니다.
+  - 수면 쪽 기기 일반화는 BID 밤만으로 학습하고 `test_eesm19`로 평가해서 봅니다 (새 split에서는 이것이 기본입니다).
   - CNN router에서는 domain-adversarial loss를 비교합니다.
   - 장기적으로는 HAR 데이터셋을 추가해 class마다 출처를 2곳 이상으로 만듭니다.
 
@@ -133,14 +144,14 @@ python probe.py --cap 5000   # 빠르게 (Mac 약 3분)
 | R4 | R2 encoder + causal GRU(64) | 355k | 7.0M |
 
 - **전처리 (`--prep`)**: `raw`(원본 3축), `nmag`(noise 0.01 g + \|acc\|), `rot`(noise 0.01 g + 3축, 학습 때 random rotation)
-- **holdout (`--holdout`)**: `eesm19`면 EESM19 window의 label을 학습에서 숨깁니다. 그래서 sleep은 BID로만 배우고, `test_eesm19`에서 다른 기기로 일반화되는지 봅니다.
+- **holdout (`--holdout`)**: `wesad`면 WESAD window의 label을 학습에서 숨겨서, sedentary를 RealWorld로만 배웁니다. EESM19는 처음부터 학습에 없으므로 holdout이 필요 없습니다.
 - **smoothing**: 평가 때 causal하게만 적용합니다. `hmm`(train 전이행렬로 forward filtering)과 `hyst`(30 s 연속일 때만 전환)이고, `switches_per_h`로 깜빡임도 같이 봅니다.
-- **validation**: epoch 선택용으로 train 하루의 10%를 씁니다. 이 하루들은 subject가 train과 겹칩니다.
+- **validation**: val subject의 합성 하루로 epoch, 모델, 전처리를 고릅니다. 기본 출력은 val 점수뿐이고, `--final`을 줄 때만 test와 `test_eesm19`를 계산합니다.
 - **결과**: `router/results.csv`에 실행마다 행이 추가됩니다. 출처별 정확도(`acc_<dataset>`)도 들어 있어서, holdout 출처에서만 크게 떨어지면 shortcut으로 판단합니다.
 
 ```bash
-python router.py                     # R0–R4 × raw,nmag,rot × none,eesm19 = 30 run
-python router.py --models R1 R3 --prep nmag --holdout eesm19
+python router.py                     # R0–R4 × raw,nmag,rot = 15 run, val 점수
+python router.py --models R3 --prep nmag --final   # 선정한 설정만 test, test_eesm19까지
 python router.py --quick             # 동작 확인 (Mac MPS, 약 5분. 숫자는 의미 없음)
 ```
 

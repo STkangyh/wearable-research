@@ -1,27 +1,39 @@
-"""합성 하루 생성기: 낮(RealWorld activity bout + WESAD bout) → 밤(BID 또는 EESM19 6–8 h).
+"""합성 하루 생성기: 낮(RealWorld activity bout + WESAD bout) → 밤(BID 6–8 h).
 
 데이터를 복사하지 않고 "레시피"(어느 recording의 어디서부터 몇 sample)만 JSON으로 저장합니다.
 실제 신호는 assemble()이 통일 포맷에서 잘라 붙입니다.
 
-  python synth.py                    # splits.json + days_{train,test,test_eesm19}.json
-  python synth.py --day-minutes 360 --seed 1
+  python synth.py                                  # splits.json + days_{train,val,test,test_eesm19}.json
+  python synth.py --split-file team_splits.csv     # 팀 공용 split 파일을 그대로 사용 (권장)
 
-split (데이터셋마다 subject 단위):
-  train / test        BID, RealWorld, WESAD, EESM19 각각 subject의 75% / 25%
-                      train 밤 = BID train + EESM19 train (sleep 출처를 두 기기로: dataset shortcut 완화)
-                      test 밤 = BID test. 밤 1개당 하루 1개
-  test_eesm19         EESM19 test subject의 밤 + test subject의 낮 (EESM19 쪽 성능을 따로 보려고)
+split (팀 규칙, subject 단위):
+  BID, RealWorld, WESAD   train / val / test 약 60/20/20 (val, test = round(0.2 n), 나머지 train)
+  EESM19                  20명 전부 external test. 학습·모델 선정·전처리 선정에 쓰지 않음
+--split-file이 없으면 seed 42로 위 비율의 split을 직접 만듭니다. 인원 수는 팀 split(BID 29/9/9,
+RealWorld·WESAD 9/3/3)과 같지만 누가 어디에 들어가는지는 팀 파일과 다를 수 있습니다.
+split 파일 형식: CSV(dataset, subject, split 열) 또는 JSON {dataset: {split: [subject, ...]}}.
+split 이름은 train / val(validation) / test / external_test.
+
+합성 하루 (밤 1개당 하루 1개. 낮은 같은 split의 RealWorld 1명 + WESAD 1명):
+  train / val / test   밤 = BID 해당 split
+  test_eesm19          밤 = EESM19 전원, 낮 = test subject (EESM19 쪽 최종 평가용)
 label이 min_night_labeled_h보다 적은 밤은 쓰지 않음 (예: EESM19 sub-005 ses-003은 1.8 h).
-한 하루 안의 낮은 RealWorld 1명 + WESAD 1명으로 구성 (한 사람의 하루를 흉내).
 """
 import argparse, json, random
+from pathlib import Path
 from collections import OrderedDict
 import numpy as np
 from common import DERIVED, FS, RW_ACTS, list_recs, load_rec
 
 SYNTH = DERIVED / "synth"
 DEFAULT = dict(day_minutes=240.0, night_hours=[6.0, 8.0], realworld_bout_min=[1.0, 5.0],
-               wesad_bout_min=[3.0, 10.0], p_realworld=0.5, test_frac=0.25, min_night_labeled_h=3.0, seed=0)
+               wesad_bout_min=[3.0, 10.0], p_realworld=0.5, val_frac=0.2, test_frac=0.2, min_night_labeled_h=3.0,
+               seed=42, split_file="")
+SPLITS = ["train", "val", "test"]
+SPLIT_ALIAS = {"train": "train", "val": "val", "valid": "val", "validation": "val", "test": "test",
+               "external_test": "external_test", "external": "external_test"}
+DS_ALIAS = {"bid": "bid", "bidsleep": "bid", "realworld": "realworld", "realworldhar": "realworld",
+            "wesad": "wesad", "eesm19": "eesm19"}
 
 
 def rec_index():
@@ -38,14 +50,46 @@ def rec_index():
     return idx
 
 
-def make_splits(idx, test_frac, seed):
+def make_splits(idx, val_frac, test_frac, seed):
     sp = {}
-    for ds in ["bid", "realworld", "wesad", "eesm19"]:
+    for ds in ["bid", "realworld", "wesad"]:
         subs = sorted(idx.get(ds, {}))
-        if not subs: sp[ds] = {"train": [], "test": []}; continue
         random.Random(f"{seed}-{ds}").shuffle(subs)
-        k = max(1, round(len(subs) * test_frac))
-        sp[ds] = {"train": sorted(subs[k:]), "test": sorted(subs[:k])}
+        kv, kt = round(len(subs) * val_frac), round(len(subs) * test_frac)
+        sp[ds] = {"train": sorted(subs[kv + kt:]), "val": sorted(subs[:kv]), "test": sorted(subs[kv:kv + kt])}
+    sp["eesm19"] = {"external_test": sorted(idx.get("eesm19", {}))}
+    return sp
+
+
+def read_split_file(path, idx):
+    """팀 split 파일 → {dataset: {split: [subject]}}. 모르는 subject가 있으면 멈춤."""
+    path = Path(path)
+    if path.suffix == ".json":
+        raw = json.loads(path.read_text())
+        rows = [(ds, s, sp) for ds, d in raw.items() for sp, subs in d.items() for s in subs]
+    else:
+        import pandas as pd
+        df = pd.read_csv(path)
+        df.columns = [c.strip().lower() for c in df.columns]
+        rows = list(df[["dataset", "subject", "split"]].astype(str).itertuples(index=False, name=None))
+    sp, unknown = {}, []
+    for ds, s, name in rows:
+        ds = DS_ALIAS.get("".join(ch for ch in ds.lower() if ch.isalnum()), ds)
+        name = SPLIT_ALIAS.get(name.strip().lower())
+        if ds not in ("bid", "realworld", "wesad", "eesm19") or name is None or s not in idx.get(ds, {}):
+            unknown.append((ds, s, name)); continue
+        sp.setdefault(ds, {}).setdefault(name, []).append(s)
+    if unknown:
+        raise SystemExit(f"split 파일에서 해석 못 한 행 {len(unknown)}개 (dataset, subject, split): {unknown[:10]}")
+    for ds in ["bid", "realworld", "wesad"]:
+        d = sp.setdefault(ds, {})
+        for name in SPLITS: d[name] = sorted(d.get(name, []))
+        miss = sorted(set(idx.get(ds, {})) - {s for v in d.values() for s in v})
+        if miss: print(f"  주의: split 파일에 없는 {ds} subject {len(miss)}명은 쓰지 않음: {miss}")
+        if d.get("external_test"): raise SystemExit(f"{ds}에 external_test가 있음. EESM19만 external test")
+    sp.setdefault("eesm19", {})["external_test"] = sorted(sp["eesm19"].get("external_test", []) + sp["eesm19"].pop("test", []))
+    bad = {k for k in sp["eesm19"] if k != "external_test" and sp["eesm19"][k]}
+    if bad: raise SystemExit(f"EESM19는 external test 전용인데 split 파일에 {bad}가 있음")
     return sp
 
 
@@ -87,12 +131,14 @@ def make_day(rng, cfg, idx, rw_sub, wesad_sub, night_ds, night_sub, night_rec):
 
 def make_days(cfg, idx, sp):
     out = {}
-    plans = [("train", ["bid", "eesm19"], "train"), ("test", ["bid"], "test"), ("test_eesm19", ["eesm19"], "test")]
+    # (하루 split, 밤 데이터셋, 밤 subject split, 낮 subject split)
+    plans = [("train", "bid", "train", "train"), ("val", "bid", "val", "val"), ("test", "bid", "test", "test"),
+             ("test_eesm19", "eesm19", "external_test", "test")]
     min_lab = cfg["min_night_labeled_h"] * 3600 * FS
-    for j, (split, night_dss, day_split) in enumerate(plans):
+    for j, (split, night_ds, night_split, day_split) in enumerate(plans):
         rng = np.random.default_rng([cfg["seed"], j])
-        nights = [(nd, s, r) for nd in night_dss for s in sp[nd][day_split]
-                  for r in idx.get(nd, {}).get(s, []) if r["n_lab"] >= min_lab]
+        nights = [(night_ds, s, r) for s in sp[night_ds].get(night_split, [])
+                  for r in idx.get(night_ds, {}).get(s, []) if r["n_lab"] >= min_lab]
         rw = sp["realworld"][day_split]; we = sp["wesad"][day_split]
         days = []
         for i, (night_ds, s, r) in enumerate(nights):   # 낮 subject는 돌아가며 배정 (모든 subject가 고르게 쓰이게)
@@ -140,7 +186,13 @@ def main():
     missing = [d for d in ["bid", "realworld", "wesad"] if d not in idx]
     if missing:
         raise SystemExit(f"통일 포맷이 없음: {missing}. 먼저 python unify.py")
-    sp = make_splits(idx, cfg["test_frac"], cfg["seed"])
+    if cfg["split_file"]:
+        sp = read_split_file(cfg["split_file"], idx); print(f"split: {cfg['split_file']}")
+    else:
+        sp = make_splits(idx, cfg["val_frac"], cfg["test_frac"], cfg["seed"])
+        print(f"split: seed {cfg['seed']}로 직접 생성 (팀 split 파일이 있으면 --split-file로 넘기세요)")
+    for ds, d in sp.items():
+        print(f"  {ds}: " + " / ".join(f"{k} {len(v)}" for k, v in d.items()))
     days = make_days(cfg, idx, sp)
     SYNTH.mkdir(parents=True, exist_ok=True)
     (SYNTH / "config.json").write_text(json.dumps(cfg, indent=1))

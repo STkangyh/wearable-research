@@ -12,16 +12,21 @@
   rot   noise 0.01 g, 3축, 학습 때만 random 3D rotation
 
 holdout (--holdout): 해당 데이터셋 window의 label을 학습에서 숨김 (입력에서 빼지는 않음. R3/R4는 앞뒤 맥락으로 봄)
-  none / eesm19 (sleep을 BID로만 학습 → test_eesm19로 기기 일반화 확인) / wesad (sedentary를 RealWorld로만 학습)
+  none / wesad (sedentary를 RealWorld로만 학습)
+  EESM19는 팀 규칙상 처음부터 학습에 들어가지 않으므로 holdout이 필요 없음 (test_eesm19가 기기 일반화 평가)
+
+split (팀 규칙): train으로 학습, val로 epoch·모델·전처리 선정. 기본으로는 val 점수만 냅니다.
+  test와 test_eesm19는 최종 평가용이라 --final을 줄 때만 계산합니다 (선정이 끝난 설정에만 쓰기).
 
 smoothing (평가 때 모두 causal = 실시간으로 가능한 것만):
   none / hmm (train label 전이행렬로 forward filtering) / hyst (새 class가 3 window(30 s) 연속일 때만 전환)
 
-  python router.py                                   # 전부 (R0–R4 × raw,nmag,rot × none,eesm19)
+  python router.py                                   # 전부 (R0–R4 × raw,nmag,rot), val 점수
+  python router.py --models R3 --prep nmag --final   # 선정한 설정만 test·test_eesm19까지
   python router.py --models R1 R3 --prep nmag --epochs 3
   python router.py --quick                           # Mac 동작 확인용 (하루 일부, 1 epoch)
 
-결과: $DERIVED_ROOT/router/results.csv (실행마다 행 추가), run별 폴더에 model.pt와 test 확률(probs_<split>.npz)
+결과: $DERIVED_ROOT/router/results.csv (실행마다 행 추가), run별 폴더에 model.pt와 평가 split 확률(probs_<split>.npz)
 """
 import argparse, json, os, time
 from pathlib import Path
@@ -34,7 +39,7 @@ from synth import SYNTH
 
 OUT = DERIVED / "router"
 DS_NAMES = ["realworld", "wesad", "bid", "eesm19"]
-HOLDOUT_ID = {"none": None, "realworld": 0, "wesad": 1, "bid": 2, "eesm19": 3}
+HOLDOUT_ID = {"none": None, "realworld": 0, "wesad": 1}
 NOISE = 0.01
 
 
@@ -268,16 +273,16 @@ def train_nn(name, mode, tr, va, ncls, args, device, log):
 
 
 # ---------------- R0 (별도 프로세스: r0.py) ----------------
-def run_r0(mode, hold, args, run_dir, val_day_file, log):
+def run_r0(mode, hold, args, run_dir, splits, log):
     cmd = [sys.executable, str(Path(__file__).with_name("r0.py")), "--mode", mode, "--cond", args.cond, "--holdout", hold,
-           "--out", str(run_dir), "--val-days", str(val_day_file), "--cap", str(args.r0_cap), "--seed", str(args.seed),
+           "--out", str(run_dir), "--splits", *splits, "--cap", str(args.r0_cap), "--seed", str(args.seed),
            "--threads", str(args.threads)]
-    if args.quick: cmd += ["--max-days", "30", "--test-max-days", "4"]
+    if args.quick: cmd += ["--max-days", "30", "--test-max-days", "6"]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"r0.py 실패 ({r.returncode}): {r.stderr[-2000:]}")
     log(r.stdout.rstrip())
-    return {s: np.load(run_dir / f"r0_probs_{s}.npy") for s in ["test", "test_eesm19"]}
+    return {s: np.load(run_dir / f"r0_probs_{s}.npy") for s in splits}
 
 
 # ---------------- smoothing ----------------
@@ -326,7 +331,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="*", default=["R0", "R1", "R2", "R3", "R4"])
     ap.add_argument("--prep", nargs="*", default=["raw", "nmag", "rot"])
-    ap.add_argument("--holdout", nargs="*", default=["none", "eesm19"])
+    ap.add_argument("--holdout", nargs="*", default=["none"], choices=list(HOLDOUT_ID))
     ap.add_argument("--cond", default="A", choices=["A", "B"])
     ap.add_argument("--epochs", type=int, default=8)
     ap.add_argument("--batch", type=int, default=512)
@@ -334,7 +339,7 @@ def main():
     ap.add_argument("--seq-batch", type=int, default=32)
     ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--r0-cap", type=int, default=50000)
-    ap.add_argument("--val-frac", type=float, default=0.1, help="train 하루 중 validation 비율 (epoch 선택용)")
+    ap.add_argument("--final", action="store_true", help="test, test_eesm19도 평가 (선정이 끝난 설정에만)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--threads", type=int, default=min(16, os.cpu_count() or 1))
     ap.add_argument("--quick", action="store_true", help="Mac 동작 확인: day 일부, epoch 1, step 50")
@@ -350,21 +355,12 @@ def main():
     log(f"=== {time.strftime('%Y-%m-%d %H:%M')} device={device} cond={args.cond} models={args.models} prep={args.prep} holdout={args.holdout}")
 
     md = 30 if args.quick else 0
-    full = load_split("train", args.cond, md)
-    tests = {s: load_split(s, args.cond, 4 if args.quick else 0) for s in ["test", "test_eesm19"]}
-    # validation: train 하루 중 일부 (subject는 train과 겹침. epoch 선택에만 씀)
-    rng = np.random.default_rng(args.seed)
-    nday = len(full["days"]); vday = set(rng.choice(nday, max(1, int(nday * args.val_frac)), replace=False).tolist())
-    def subset(w, day_ids):
-        idx = np.concatenate([np.arange(*w["days"][d]) for d in sorted(day_ids)])
-        s = dict(X=w["X"][idx], y=w["y"][idx].copy(), ds=w["ds"][idx], day=w["day"][idx])
-        _, st, cnt = np.unique(s["day"], return_index=True, return_counts=True); s["days"] = list(zip(st, st + cnt))
-        return s
-    tr0 = subset(full, set(range(nday)) - vday); va = subset(full, vday)
-    val_day_file = OUT / "val_days.json"   # r0.py가 같은 validation 하루를 빼도록 (day 번호)
-    val_day_file.write_text(json.dumps(sorted(int(full["day"][full["days"][i][0]]) for i in vday))); del full
+    tr0 = load_split("train", args.cond, md)
+    va = load_split("val", args.cond, 6 if args.quick else 0)   # epoch 선택과 모델·전처리 선정
+    eval_splits = ["val"] + (["test", "test_eesm19"] if args.final else [])
+    tests = {s: (va if s == "val" else load_split(s, args.cond, 6 if args.quick else 0)) for s in eval_splits}
     A = transition_matrix(tr0, ncls)
-    log(f"train {len(tr0['y'])} windows ({nday - len(vday)} days), val {len(va['y'])}, "
+    log(f"train {len(tr0['y'])} windows ({len(tr0['days'])} days), "
         + ", ".join(f"{s} {len(w['y'])}" for s, w in tests.items()))
 
     rows = []
@@ -379,7 +375,7 @@ def main():
                 t0 = time.time()
                 (OUT / run).mkdir(exist_ok=True)
                 if name == "R0":
-                    probs = run_r0(mode, hold, args, OUT / run, val_day_file, log)
+                    probs = run_r0(mode, hold, args, OUT / run, eval_splits, log)
                     params, macs = np.nan, np.nan
                 else:
                     model, vbest = train_nn(name, mode, tr, va, ncls, args, device, log)

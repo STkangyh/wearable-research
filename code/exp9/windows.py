@@ -3,7 +3,7 @@
   python windows.py                     # 모든 split의 window 파일 + 통계
   python windows.py --split test --plot test_000
 
-결과: $DERIVED_ROOT/synth/windows_<split>.npz
+결과: $DERIVED_ROOT/synth/windows_<split>.npz  (split = train, val, test, test_eesm19)
   X        float16 (n, 320, 3)   32 Hz × 10 s × 3축 (g). float16 오차는 약 0.001 g
   fine     int16   (n,)          window 안 valid sample의 최빈 세부 label (-1: valid 50% 미만)
   purity   float16 (n,)          최빈 label 비율. bout 경계 window는 1보다 작음
@@ -87,7 +87,7 @@ def plot_day(split, day_id, asm):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--split", nargs="*", default=["train", "test", "test_eesm19"])
+    ap.add_argument("--split", nargs="*", default=["train", "val", "test", "test_eesm19"])
     ap.add_argument("--plot", nargs="*", default=[], help="그림을 그릴 day id (예: test_000)")
     a = ap.parse_args()
     asm = Assembler(rec_index())

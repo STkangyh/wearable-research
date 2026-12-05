@@ -3,16 +3,16 @@
 torch와 LightGBM을 한 프로세스에 올리면 macOS conda 환경에서 OpenMP 충돌로 segfault가 나서 분리했습니다.
 이 파일은 torch를 import하지 않습니다.
 
-  python r0.py --mode nmag --cond A --holdout eesm19 --out <run 폴더> --val-days <json>
+  python r0.py --mode nmag --cond A --holdout none --out <run 폴더> --splits val test
 """
-import argparse, json
+import argparse
 import numpy as np
 import lightgbm as lgb
 from probe import features
 from synth import SYNTH
 
 NOISE = 0.01
-HOLDOUT_ID = {"none": None, "realworld": 0, "wesad": 1, "bid": 2, "eesm19": 3}
+HOLDOUT_ID = {"none": None, "realworld": 0, "wesad": 1}
 
 
 def random_rotation(n, rng):
@@ -35,7 +35,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", required=True); ap.add_argument("--cond", default="A")
     ap.add_argument("--holdout", default="none"); ap.add_argument("--out", required=True)
-    ap.add_argument("--val-days", required=True, help="validation으로 뺀 train day 번호 JSON 파일")
+    ap.add_argument("--splits", nargs="+", default=["val"], help="확률을 저장할 평가 split")
     ap.add_argument("--max-days", type=int, default=0); ap.add_argument("--test-max-days", type=int, default=0)
     ap.add_argument("--cap", type=int, default=50000); ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--threads", type=int, default=16)
@@ -44,7 +44,7 @@ def main():
     d = np.load(SYNTH / "windows_train.npz")
     day = d["day"]; n = int(np.searchsorted(day, a.max_days)) if a.max_days else len(day)
     y = d["y" + a.cond][:n].astype(np.int64)
-    ok = (y >= 0) & ~np.isin(day[:n], json.load(open(a.val_days)))
+    ok = y >= 0
     if HOLDOUT_ID[a.holdout] is not None:
         ok &= d["dataset"][:n] != HOLDOUT_ID[a.holdout]
     idx = []
@@ -57,7 +57,7 @@ def main():
     Fx = feats(d["X"][idx], a.mode, rng, True)
     clf.fit(Fx, y[idx])
     print(f"    R0: {len(idx)} windows, {Fx.shape[1]} features", flush=True)
-    for split in ["test", "test_eesm19"]:
+    for split in a.splits:
         t = np.load(SYNTH / f"windows_{split}.npz")
         m = int(np.searchsorted(t["day"], a.test_max_days)) if a.test_max_days else len(t["day"])
         X = t["X"][:m]
