@@ -12,6 +12,10 @@ encoder(window 1개) × 시간 모델(window 사이) 조합:
 전처리: artn (방향은 그대로 두고 gain·대역폭·noise·양자화를 무작위로). R3@art는 방향까지 무작위 (자세 정보를 지우면 얼마나 떨어지는지)
 
   python stage2_torch.py --out DIR --runs R1:artn R3:artn R3s:artn B1:artn B3:artn R3:art
+  python stage2_torch.py --out DIR --runs R1:artn:still R1:artn:still:rw R3:art:moving   # branch별 head (stage2_heads.py)
+run = 모델:전처리[:head[:rw]]
+  head  still (lying vs upright, still window만 학습) / moving (locomotion vs vigorous, moving window만 학습)
+  rw    RealWorld window만 학습 (같은 기기 안에서만 배우게. 평가는 전체 val)
 출력: {out}/{run}.npz (P_val, P_<swap>, y), {run}.json (params, macs, train_min, val_best)
 """
 import argparse, json, time
@@ -23,6 +27,7 @@ from router import (load_split, train_nn, predict_windows, predict_seq, count_ma
                     TinyCNN, WindowModel, SeqModel, cbr)
 
 COND, NCLS = "S2", 4
+HEADS = {"still": [0, 1], "moving": [2, 3]}   # S2 class → head class 0/1
 
 
 class MicroBiConvLSTM(nn.Module):
@@ -64,23 +69,33 @@ class SSMSeqModel(SeqModel):
         self.gru = SelectiveSSM(enc.emb, hid)
 
 
-def build2(name, cin):
-    if name == "R1": return WindowModel(TinyCNN(cin), NCLS)
-    if name == "R3": return SeqModel(TinyCNN(cin), NCLS)
-    if name == "R3s": return SSMSeqModel(TinyCNN(cin), NCLS)
-    if name == "B1": return WindowModel(MicroBiConvLSTM(cin), NCLS)
-    if name == "B3": return SeqModel(MicroBiConvLSTM(cin), NCLS)
+def build2(name, cin, ncls=NCLS):
+    if name == "R1": return WindowModel(TinyCNN(cin), ncls)
+    if name == "R3": return SeqModel(TinyCNN(cin), ncls)
+    if name == "R3s": return SSMSeqModel(TinyCNN(cin), ncls)
+    if name == "B1": return WindowModel(MicroBiConvLSTM(cin), ncls)
+    if name == "B3": return SeqModel(MicroBiConvLSTM(cin), ncls)
     raise ValueError(name)
 
 
-def macs_of(model, cin):
+def head_labels(w, head, rw_only=False):
+    """S2 label → head label (0/1, 나머지 -1). rw_only면 RealWorld 밖 window는 -1"""
+    y = np.full_like(w["y"], -1)
+    for k, c in enumerate(HEADS[head]):
+        y[w["y"] == c] = k
+    if rw_only:
+        y[w["ds"] != 0] = -1
+    return dict(w, y=y)
+
+
+def macs_of(model, cin, ncls=NCLS):
     """window 1개당 MAC. conv·linear는 hook, LSTM·SSM은 식으로 더함"""
     enc = model.enc
     lstm = getattr(enc, "lstm", None)
     if isinstance(model, SSMSeqModel):
         g = model.gru
-        base = count_macs(WindowModel(enc, NCLS), cin) - enc.emb * NCLS   # encoder (+ head 빼기)
-        m = base + g.input_size * 3 * g.hidden_size + 4 * g.hidden_size + model.hid * NCLS
+        base = count_macs(WindowModel(enc, ncls), cin) - enc.emb * ncls   # encoder (+ head 빼기)
+        m = base + g.input_size * 3 * g.hidden_size + 4 * g.hidden_size + model.hid * ncls
     else:
         m = count_macs(model, cin)
     if lstm is not None:   # BiLSTM: 80 step × 방향 2 × 4 gate × (입력 + 은닉)
@@ -99,6 +114,7 @@ def main():
     ap.add_argument("--seq-len", type=int, default=60)
     ap.add_argument("--seq-batch", type=int, default=32)
     ap.add_argument("--lr", type=float, default=2e-3)
+    ap.add_argument("--min-steps", type=int, default=300, help="branch head run의 epoch당 최소 step (label이 적어서)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--quick", action="store_true")
     args = ap.parse_args()
@@ -111,18 +127,22 @@ def main():
     srng = np.random.default_rng(args.seed + 1)
     swaps_X = {k: f(va["X"].astype(np.float32), srng, va["day"]).astype(np.float16) for k, f in SWAPS.items()}
     for run in args.runs:
-        name, mode = run.split(":")
+        name, mode, *opt = run.split(":")
+        head = opt[0] if opt else None
+        ncls = 2 if head else NCLS
+        trr, var = (head_labels(tr, head, "rw" in opt[1:]), head_labels(va, head)) if head else (tr, va)
         torch.manual_seed(args.seed)
         t0 = time.time(); log(f"  [torch] --- {run}")
         cin = in_channels(mode)
-        model, best = train_nn(name, mode, tr, va, NCLS, args, device, log, model=build2(name, cin))
+        a = argparse.Namespace(**{**vars(args), "min_steps": args.min_steps if head else 1})   # 4-class run은 이전과 같게
+        model, best = train_nn(name, mode, trr, var, ncls, a, device, log, model=build2(name, cin, ncls))
         seq = isinstance(model, SeqModel)
         pred = lambda Xd: (predict_seq(model, to_dev_X(Xd, device), va["days"], mode, device) if seq else
                            predict_windows(model, to_dev_X(Xd, device), len(va["y"]), mode, device))
         P = {"val": pred(va["X"])}
         for k, Xs in swaps_X.items():
             P[k] = pred(Xs)
-        info = dict(params=sum(p.numel() for p in model.parameters()), macs=macs_of(model.cpu(), cin),
+        info = dict(params=sum(p.numel() for p in model.parameters()), macs=macs_of(model.cpu(), cin, ncls),
                     train_min=(time.time() - t0) / 60, val_best=best)
         tag = run.replace(":", "_")
         np.savez_compressed(out / f"{tag}.npz", y=va["y"], **{f"P_{k}": v.astype(np.float16) for k, v in P.items()})

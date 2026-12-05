@@ -252,7 +252,7 @@ def train_nn(name, mode, tr, va, ncls, args, device, log, model=None):
     lab = np.flatnonzero(tr["y"] >= 0)
     seq = isinstance(model, SeqModel)
     T, B = args.seq_len, (args.seq_batch if seq else args.batch)
-    steps = max(1, len(lab) // (B * T if seq else B))
+    steps = max(1, len(lab) // (B * T if seq else B), getattr(args, "min_steps", 1))   # label이 적은 branch head는 최소 step 보장
     if args.quick: steps = min(steps, 50)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, args.lr, total_steps=steps * args.epochs)
     ytr = torch.as_tensor(tr["y"], device=device)
@@ -273,6 +273,8 @@ def train_nn(name, mode, tr, va, ncls, args, device, log, model=None):
             grp = torch.arange(B, device=device).repeat_interleave(T) if seq else None
             x = prep(get_batch(Xd, idx, device), mode, True, grp)
             y = ytr[torch.as_tensor(idx, device=device)]
+            if seq and not bool((y >= 0).any()):   # label이 하나도 없는 batch (branch head 학습 때 가능) → loss가 NaN
+                sched.step(); continue
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=use_amp):
                 if seq:
                     o, _ = model(x.view(B, T, *x.shape[1:]))

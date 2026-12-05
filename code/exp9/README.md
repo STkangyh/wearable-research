@@ -33,6 +33,7 @@ export DATA_ROOT=/data/wearable/raw DERIVED_ROOT=/data/wearable/derived/exp9
 | `windows.py` | 10 s window 배열, class 통계(`window_stats.csv`), 하루 그림 |
 | `stage1.py`, `stage1_torch.py` | hierarchical router 1단(항상 켜진 단계) 후보 비교. torch 후보는 별도 프로세스 |
 | `stage2.py`, `stage2_torch.py` | hierarchical router 2단(깨어 있을 때 3축) 후보 비교 |
+| `stage2_heads.py` | 2단을 still head·moving head로 따로 학습 (still은 RealWorld만 학습한 버전 포함), 1단과 연결 |
 
 ## 통일 포맷
 
