@@ -23,7 +23,7 @@ from synth import SYNTH
 from stage2 import load, OUT
 from stage2_axes import make, still_subset
 
-VARIANTS = ["base", "canon", "canon_roll", "arm", "arm_stump", "canon2", "canon2_xroll", "arm_signed"]
+VARIANTS = ["base", "canon", "canon_roll", "arm", "arm_stump", "canon2", "canon2_xroll", "arm_signed", "canon3", "arm_signed3"]
 EVAL_FRAC = {0: 0.25, 1: 0.25, 2: 0.25}   # dataset id → 평가 subject 비율 (RealWorld 12명 → 3명)
 
 
@@ -81,7 +81,7 @@ def main():
     for v in VARIANTS:
         if v == "arm_stump":
             feats[v] = feats["arm"]; continue
-        feats[v] = (make(v, X, P["ds"], True, rng, P["grp"]), make(v, X, P["ds"], False, rng, None))
+        feats[v] = (make(v, X, P["ds"], True, rng, P["grp"], P["subj"]), make(v, X, P["ds"], False, rng, None, P["subj"]))
     del X
     log(f"feature 계산 {time.time() - t0:.0f}s")
 

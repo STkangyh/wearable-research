@@ -4,7 +4,8 @@
   RealWorld  Android 폰을 전완에 고정. 값 규칙 = specific force (위를 향한 축이 +1 g).
              걷기·계단에서 x 평균 −0.90 → x축이 전완 방향, +x가 손 쪽
   WESAD      Empatica E4 손목. +x = USB 단자 쪽, +y = 짧은 줄 쪽, +z = 기기 바닥(피부) 쪽 (Empatica 개발자 문서).
-             정지 x 평균이 subject마다 +0.7 또는 −0.7 (15명 중 5명 반대) → x축이 전완 방향, 부호는 차는 방향에 따라 다름
+             정지 x 평균이 subject마다 +0.7 또는 −0.7 (15명 중 5명 반대) → x축이 전완 방향, 부호는 차는 방향에 따라 다름.
+             걷기 구간 x 부호로 subject별 방향을 정함 (WESAD_X_ELBOW)
   BID        Apple Watch. +x = crown 쪽(왼손에 차면 손 쪽), +z = 화면 바깥.
              Apple은 부호 규칙이 반대 (화면이 위면 z = −1, 중력 가속도 방향). 누운 자세 z 평균이 47명 중 45명 음수로 일치
              → −1을 곱해 specific force 규칙으로 맞춤
@@ -24,14 +25,38 @@ SIGN = {0: 1.0, 1: 1.0, 2: -1.0, 3: 1.0}   # dataset id → 값 규칙 부호 (B
 # 나머지 5명은 반대로 남음 (subject별로 정할 label 없는 근거가 없어서)
 WESAD_FLIP = np.diag([-1.0, -1.0, 1.0]).astype(np.float32)
 
+# 자세 가정 없이 정한 subject별 방향 (wesad_walk_orientation, 원본 E4 ACC.csv 전체에서 label 없이 찾은 걷기 window).
+# 걸을 때 팔이 늘어지면 손 쪽 축이 음수 (RealWorld 걷기 x 평균 −0.90). 걷기 x 중앙값이 양수 = +x가 팔꿈치 쪽인 subject.
+# 15명 모두 subject 안의 걷기 window 부호가 100% 일치했고, 정지 구간 x 부호와도 15명 모두 같았음.
+WESAD_X_ELBOW = {"S2", "S5", "S6", "S7", "S8", "S9", "S10", "S13", "S15", "S16"}   # 나머지 S3, S4, S11, S14, S17은 +x가 손 쪽
 
-def canonical(X, ds, wesad_flip=False):
-    """X: (N, 320, 3), ds: (N,) dataset id → 값 규칙을 specific force로 맞추고 (선택) WESAD x 방향을 손 쪽으로"""
+
+def wesad_walk_orientation(root):
+    """root = WESAD 원본 폴더 (S2, S3, ...). subject별 (걷기 window 수, 걷기 x 중앙값). label은 쓰지 않음"""
+    import io, zipfile
+    from pathlib import Path
+    out, W, FS = {}, 320, 32
+    for sd in sorted(Path(root).glob("S*")):
+        a = np.loadtxt(io.BytesIO(zipfile.ZipFile(sd / f"{sd.name}_E4_Data.zip").read("ACC.csv")), delimiter=",", skiprows=2) / 64.0
+        X = a[: len(a) // W * W].reshape(-1, W, 3)
+        m = np.linalg.norm(X, axis=2); g = X.mean(1); gx = g[:, 0] / (np.linalg.norm(g, axis=1) + 1e-9)
+        f = np.fft.rfftfreq(W, 1 / FS); P = np.abs(np.fft.rfft(m - m.mean(1, keepdims=True), axis=1)) ** 2
+        band, tot = (f >= 1.4) & (f <= 2.6), (f >= 0.5) & (f <= 8)
+        peak = f[tot][np.argmax(P[:, tot], axis=1)]
+        walk = (m.std(1) > 0.08) & (m.std(1) < 0.6) & (P[:, band].sum(1) / (P[:, tot].sum(1) + 1e-9) > 0.5) & (peak >= 1.4) & (peak <= 2.6)
+        out[sd.name] = (int(walk.sum()), float(np.median(gx[walk])) if walk.any() else np.nan)
+    return out
+
+
+def canonical(X, ds, wesad_flip=False, subj=None):
+    """X: (N, 320, 3), ds: (N,) dataset id → 값 규칙을 specific force로 맞추고 (선택) WESAD x 방향을 손 쪽으로.
+    wesad_flip=True: WESAD 전체를 뒤집음 (다수 기준, 자세 가정). subj(window별 subject 이름)를 주면 WESAD_X_ELBOW만 뒤집음 (걷기 기준)"""
     ds = np.asarray(ds)
     s = np.vectorize(SIGN.get)(ds).astype(np.float32)
     X = X * s[:, None, None]
-    if wesad_flip and (ds == 1).any():
-        X = X.copy(); X[ds == 1] = X[ds == 1] @ WESAD_FLIP
+    m = (ds == 1) & np.isin(np.asarray(subj), list(WESAD_X_ELBOW)) if subj is not None else (ds == 1) if wesad_flip else None
+    if m is not None and m.any():
+        X = X.copy(); X[m] = X[m] @ WESAD_FLIP
     return X
 
 

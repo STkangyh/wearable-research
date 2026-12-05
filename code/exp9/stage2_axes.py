@@ -12,6 +12,8 @@ stage2_heads.py에서 RealWorld만으로 학습한 still head는 같은 기기 �
   canon2      canon + WESAD x 방향을 손 쪽으로 (axes.WESAD_FLIP, 15명 중 10명 기준). 이제 x 부호(손이 팔꿈치보다 높은지)도 의미가 있음
   canon2_xroll  canon2 + 학습 때 x축 둘레 회전만 (x 부호는 남기고 착용 방향·손목 비틀기 정보만 지움)
   arm_signed  canon2 + arm feature + 부호 있는 전완 기울기
+  canon3, arm_signed3  canon2, arm_signed와 같지만 WESAD 방향을 subject별 걷기 구간으로 정함 (axes.WESAD_X_ELBOW, 자세 가정 없음).
+              window별 subject가 필요해서 stage2_axes_rep.py에서만 씀
 각 변형을 RealWorld만(_rw) / 전체로 학습.
 
 평가 (val still window): 같은 기기 안 bacc (RealWorld lying vs sitting·standing), BID W → lying, WESAD → upright,
@@ -56,8 +58,8 @@ def full_feats(X):
     return F
 
 
-def make(variant, X, ds, train, rng, group):
-    """variant별 입력 변환 + feature"""
+def make(variant, X, ds, train, rng, group, subj=None):
+    """variant별 입력 변환 + feature. canon3, arm_signed3은 subj(window별 subject 이름) 필요"""
     X = augment(X, rng, group, rotate=False) if train else clip(X)
     if variant == "base":
         return full_feats(X)
@@ -68,6 +70,9 @@ def make(variant, X, ds, train, rng, group):
         return full_feats(roll_augment(X, rng, group) if train else X)
     if variant in ("arm", "arm_stump"):
         return arm_feats(X).drop(columns=["arm_signed"])
+    if variant in ("canon3", "arm_signed3"):   # WESAD x를 손 쪽으로 (subject별 걷기 기준)
+        X = canonical(X * SIGN_UNDO(ds), ds, subj=subj)
+        return full_feats(X) if variant == "canon3" else arm_feats(X)
     X = canonical(X * SIGN_UNDO(ds), ds, wesad_flip=True)   # WESAD x를 손 쪽으로 (다수 subject 기준)
     if variant == "canon2":
         return full_feats(X)
