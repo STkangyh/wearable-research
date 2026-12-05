@@ -29,6 +29,7 @@ export DATA_ROOT=/data/wearable/raw DERIVED_ROOT=/data/wearable/derived/exp9
 | `common.py` | 경로, 세부 label(`FINE`), router label 매핑(`ROUTER` A/B), resampling |
 | `unify.py` | 데이터셋별 loader. `unified/<dataset>/<subject>__<rec>.npz` + `summary_<dataset>.csv` |
 | `synth.py` | subject 단위 split, 합성 하루 레시피, `Assembler`(레시피 → 신호) |
+| `artifacts.py` | 기기 흔적 augmentation(numpy·torch)과 swap test 변환 |
 | `windows.py` | 10 s window 배열, class 통계(`window_stats.csv`), 하루 그림 |
 
 ## 통일 포맷
@@ -108,27 +109,28 @@ python probe.py --diag-eesm19    # 진단용: BID vs EESM19 수면 과제 추가
 - 기본 과제는 upright(RealWorld vs WESAD)와 lying-awake(RealWorld lying vs BID W)입니다. EESM19는 external test 전용이라 lying-awake에서도 뺐습니다.
 - BID vs EESM19 수면 과제는 `--diag-eesm19`로만 켭니다. 켜면 EESM19 subject를 반으로 나눠, 반은 probe 학습에, 반은 평가에 씁니다. 이 값으로 전처리를 고르면 EESM19가 선정에 새어 들어가니 참고로만 봅니다. 수면 쪽 기기 일반화는 최종적으로 router의 `test_eesm19` 점수로 확인합니다.
 
-아래 표는 **이전 split**(75/25, EESM19 일부가 train, test로 평가) 기준 서버 결과입니다. 새 split으로 다시 재야 합니다.
+서버 결과입니다 (팀 split `subject_splits.csv`, train → val, 조건별 최대 20,000 window, 2026-12-05). 데이터셋 probe는 balanced accuracy로 0.5면 구분하지 못한다는 뜻이고, router는 macro F1입니다. 전체 12가지 변형은 `probe/probe_results_val.csv`에 있습니다. 출력 폴더는 `/data/wearable/derived/exp9_teamsplit`입니다 (이전 결과가 있는 `derived/exp9`는 그대로 둠).
 
-서버(EESM19 20명, 조건별 최대 20,000 window) 결과입니다. 데이터셋 probe는 balanced accuracy로 0.5면 구분하지 못한다는 뜻이고, router는 macro F1입니다. 전체 12가지 변형은 `probe/probe_results.csv`에 있습니다.
-
-| 전처리 | sleep: BID vs EESM19 | upright: RealWorld vs WESAD | lying-awake: RealWorld lying vs 수면 W | router A |
+| 전처리 | upright: RealWorld vs WESAD | lying-awake: RealWorld lying vs BID W | router A | (진단) sleep: BID vs EESM19 |
 |---|---|---|---|---|
-| 원본 | 0.999 | 1.000 | 0.922 | 0.985 |
-| \|acc\| feature만 | 0.993 | 0.997 | 0.846 | 0.980 |
-| 1/64 g 양자화 | 0.983 | 0.973 | 0.823 | 0.956 |
-| 1/64 g 양자화 + \|acc\|만 | 0.959 | 0.843 | 0.699 | 0.925 |
-| noise 0.01 g + \|acc\|만 | 0.860 | 0.849 | 0.773 | 0.921 |
-| noise 0.02 g + \|acc\|만 | 0.805 | 0.826 | 0.778 | 0.901 |
+| 원본 | 1.000 | 0.883 | 0.996 | 0.998 |
+| \|acc\| feature만 | 0.995 | **0.996** | 0.986 | 0.993 |
+| 1/64 g 양자화 | 0.992 | 0.813 | 0.976 | 0.984 |
+| 1/64 g 양자화 + \|acc\|만 | 0.918 | 0.878 | 0.950 | 0.959 |
+| noise 0.01 g | 0.992 | 0.793 | 0.982 | 0.948 |
+| noise 0.01 g + \|acc\|만 | 0.912 | 0.889 | 0.951 | 0.851 |
+| noise 0.02 g + \|acc\|만 | 0.890 | 0.904 | 0.932 | 0.788 |
 
-- **원본은 데이터셋을 거의 100% 구분합니다.** probe가 기댄 feature는 다음과 같습니다.
-  - BID vs EESM19: 정지 상태의 sample 간 차이 (noise floor)
-  - RealWorld vs WESAD: 값이 안 변한 비율 (E4의 1/64 g 양자화)
-  - lying: 축 평균 (기기를 차는 방향)
-- **router A도 양자화 흔적(`dy_zero`, `dz_zero`)에 gain의 32%를 씁니다.** "E4 = sedentary"를 배우고 있다는 뜻입니다.
-- **완화책을 다 써도 0.70–0.96이 남고, router F1은 6–8 point 떨어집니다.** noise와 양자화는 효과가 겹쳐서 같이 써도 더 나아지지 않습니다. 둘 다 \|acc\|만 쓸 때 효과가 커서, 축 방향 정보가 shortcut의 큰 부분입니다. 원본 router의 0.985에는 shortcut으로 부풀려진 몫이 들어 있습니다. 남은 차이에는 기기 말고도 사람, 환경, 프로토콜 차이가 섞여 있습니다. 특히 lying 과제는 낮에 지시받고 누운 것과 밤에 침대에서 깬 것이라 context 자체가 조금 다릅니다.
+- **원본은 데이터셋을 거의 100% 구분합니다.** probe가 기댄 feature (원본, gain 상위)는 다음과 같습니다.
+  - RealWorld vs WESAD: 값이 안 변한 비율 `dy_zero`·`dz_zero` 84% (E4의 1/64 g 양자화)
+  - RealWorld lying vs BID W: 축 평균 `z_mean`·`y_mean`·`x_mean` 72% (기기를 차는 방향)
+  - BID vs EESM19 (진단): 정지 상태의 sample 간 차이 `dz_median`·`dmag_median` 93% (noise floor)
+- **router A도 양자화 흔적(`dy_zero`, `dz_zero`)에 gain의 29%를 씁니다.** "E4 = sedentary"를 배우고 있다는 뜻입니다.
+- **3축 probe는 shortcut을 과소평가할 수 있습니다.** lying 과제에서 \|acc\|만 주면 0.883 → 0.996으로 오히려 올라갑니다. 3축을 주면 probe가 train subject의 축 평균에 맞춰 버리는데, 이 단서는 val subject로 잘 옮겨 가지 않습니다. 반대로 \|acc\|의 noise floor·양자화 단서는 사람이 바뀌어도 그대로 통합니다. CNN은 어느 단서든 찾을 수 있으므로, 3축 전처리를 평가할 때는 여러 feature 묶음 중 **가장 높은 probe 값**(worst case)을 봐야 합니다.
+- **완화책을 다 써도 0.79–0.92가 남고, router F1은 4–6 point 떨어집니다.** noise는 noise floor 단서(BID vs EESM19)를, \|acc\|는 양자화 흔적이 남는 축별 단서(RealWorld vs WESAD)를 주로 줄입니다. 둘을 같이 써도 0.5 근처까지는 못 내려가므로 recording 단위 정규화(대역폭, 보정, noise floor 맞추기)를 더 넣어야 합니다. 남은 차이에는 사람, 환경, 프로토콜 차이도 섞여 있습니다. 특히 lying 과제는 낮에 지시받고 누운 것과 밤에 침대에서 깬 것이라 context 자체가 조금 다릅니다.
+- 이전 split(75/25, EESM19 일부를 train에 사용, test로 평가)에서도 결론은 같았습니다 (원본 1.000 / 0.922 / 0.985, noise 0.01 + \|acc\| 0.849 / 0.773 / 0.921, 순서대로 upright / lying(BID·EESM19 W) / router A).
 - **router 평가에 반영할 것**:
-  - 전처리 기본값은 noise 0.01 g + \|acc\|입니다 (probe 0.77–0.86, router 0.921). CNN에서는 3축 + random rotation augmentation과 비교합니다.
+  - 전처리 기본값은 noise 0.01 g + \|acc\|입니다 (probe 0.85–0.91, router 0.951). CNN에서는 3축 + random rotation augmentation과 비교합니다.
   - 수면 쪽 기기 일반화는 BID 밤만으로 학습하고 `test_eesm19`로 평가해서 봅니다 (새 split에서는 이것이 기본입니다).
   - CNN router에서는 domain-adversarial loss를 비교합니다.
   - 장기적으로는 HAR 데이터셋을 추가해 class마다 출처를 2곳 이상으로 만듭니다.
@@ -143,19 +145,67 @@ python probe.py --diag-eesm19    # 진단용: BID vs EESM19 수면 과제 추가
 | R3 | R1 encoder + causal GRU(64) | 40k | 0.6M |
 | R4 | R2 encoder + causal GRU(64) | 355k | 7.0M |
 
-- **전처리 (`--prep`)**: `raw`(원본 3축), `nmag`(noise 0.01 g + \|acc\|), `rot`(noise 0.01 g + 3축, 학습 때 random rotation)
+- **전처리 (`--prep`)**: `raw`(원본 3축), `nmag`(noise 0.01 g + \|acc\|), `rot`(noise 0.01 g + 3축, 학습 때 random rotation), `art`(±2 g clip + 학습 때 기기 흔적 무작위 적용, 4절), `artn`(`art`에서 rotation만 뺌)
+- **swap test**: 학습이 끝나면 val window의 흔적 하나만 바꿔 넣고 예측이 바뀐 비율(`flip`)을 잽니다. 결과는 `router/swap_<cond>.csv`입니다 (4절).
 - **holdout (`--holdout`)**: `wesad`면 WESAD window의 label을 학습에서 숨겨서, sedentary를 RealWorld로만 배웁니다. EESM19는 처음부터 학습에 없으므로 holdout이 필요 없습니다.
 - **smoothing**: 평가 때 causal하게만 적용합니다. `hmm`(train 전이행렬로 forward filtering)과 `hyst`(30 s 연속일 때만 전환)이고, `switches_per_h`로 깜빡임도 같이 봅니다.
 - **validation**: val subject의 합성 하루로 epoch, 모델, 전처리를 고릅니다. 기본 출력은 val 점수뿐이고, `--final`을 줄 때만 test와 `test_eesm19`를 계산합니다.
 - **결과**: `router/results.csv`에 실행마다 행이 추가됩니다. 출처별 정확도(`acc_<dataset>`)도 들어 있어서, holdout 출처에서만 크게 떨어지면 shortcut으로 판단합니다.
 
 ```bash
-python router.py                     # R0–R4 × raw,nmag,rot = 15 run, val 점수
+python router.py                     # R0–R4 × raw,nmag,rot,art,artn = 25 run, val 점수 + swap test
 python router.py --models R3 --prep nmag --final   # 선정한 설정만 test, test_eesm19까지
 python router.py --quick             # 동작 확인 (Mac MPS, 약 5분. 숫자는 의미 없음)
 ```
 
 Mac에서는 LightGBM과 torch를 한 프로세스에 올리면 OpenMP 충돌로 segfault가 나서 R0를 `r0.py`로 분리했습니다.
+
+## 4. 기기 흔적 augmentation과 swap test (`artifacts.py`)
+
+probe는 "데이터셋을 구분할 수 있는가"를 잽니다. 그런데 막고 싶은 것은 "router가 기기 흔적으로 class를 정하는가"입니다 (예: E4 양자화 = sedentary). 그래서 두 가지를 넣었습니다.
+
+- **흔적 augmentation (`--prep art`, `artn`)**: 학습 때 기기 흔적을 class와 상관없이 무작위로 입힙니다. 흔적만으로는 class를 맞힐 수 없게 만드는 것이고, 원본 데이터는 바꾸지 않습니다.
+- **swap test**: val window의 흔적 하나만 바꿔 넣고 예측이 바뀐 비율(flip)을 봅니다. 사람의 움직임은 그대로이므로, 예측이 바뀌면 그 모델은 기기를 보고 판단한 것입니다.
+
+**기기별 흔적** (Mac, train의 BID·RealWorld·WESAD 정지 window. EESM19는 external test라 측정에 쓰지 않음)
+
+| 흔적 | RealWorld (폰) | WESAD (E4) | BID (Apple Watch) |
+|---|---|---|---|
+| 값이 그대로인 sample 비율 | 4% | 74% (1/64 g 격자) | 10% |
+| noise floor (정지 \|차이\| 중앙값) | 0.0024 g | 0 (양자화) | 0.0010 g |
+| 정지 \|acc\| 중앙값 (보정) | 1.014 g | 0.987 g | 1.000 g (0.997–1.007) |
+| noise 중 8 Hz 이상 비율 (대역폭) | 0.08 (폰 내부 filter) | 0.22 | 0.20 |
+| 최대 \|축\| | 2.28 g | 2.0 g (E4 상한) | 4.3 g |
+
+**원본으로 학습한 router A(R0)의 swap test** (Mac, val F1 원래 0.979)
+
+| 흔적만 바꿈 | F1 | flip | 가장 많이 바뀐 class |
+|---|---|---|---|
+| 1/64 g 양자화 | 0.523 | 37% | sleep 99.6% |
+| gain +2.5% | 0.610 | 30% | sleep 89% |
+| noise 0.003 g | 0.842 | 14% | sedentary 25% |
+| 8 Hz low-pass | 0.888 | 9% | sedentary 27% |
+| random rotation | 0.907 | 9% | active 14% |
+| gain −2.5% | 0.958 | 3% | — |
+| ±2 g clip | 0.979 | 0% | — |
+
+- 원본 router는 "1/64 g 격자 = sedentary"와 "\|acc\| ≈ 1.000 g(BID 보정) = sleep"을 배웠습니다. 수면 window를 E4처럼 양자화하거나 gain을 2.5%만 올려도 sleep이 거의 다 sedentary로 바뀝니다.
+- 학습 window의 50%를 무작위로 양자화하기만 해도 양자화 flip이 51%에서 3%로 줄고, val F1은 0.979에서 0.974로 0.5 point만 떨어졌습니다.
+
+**`art`가 입히는 흔적** (실제 기기가 신호를 만드는 순서대로. 같은 시퀀스 안에서는 값을 고정)
+
+| 순서 | 흔적 | 무작위 범위 |
+|---|---|---|
+| 1 | 방향 | random 3D rotation (`artn`은 생략) |
+| 2 | 보정 gain | ×U(0.97, 1.03) |
+| 3 | 대역폭 | 50% 확률로 FIR low-pass, cutoff 6/8/10/12/14 Hz |
+| 4 | noise floor | σ ~ U(0, 0.004) g |
+| 5 | 범위 | ±2 g clip (평가 때도 적용) |
+| 6 | 양자화 | 50% 확률로 1/64 g |
+
+sampling 밀도(BID 33–62 samples/s 불규칙)는 window가 이미 32 Hz로 바뀌어 있어서 여기서는 다루지 않습니다. 원본에서 따로 실험해야 합니다.
+
+`--quick`(50 step) 확인에서 R0의 양자화 flip은 `raw` 0.63, `art` 0.06, `artn` 0.03이었습니다. CNN은 50 step으로는 흔적을 아직 배우지 못해서(raw도 양자화 flip 0) 서버 전체 학습으로 확인해야 합니다.
 
 ## 관련 pretrained 모델 (2026-11 조사)
 

@@ -10,6 +10,11 @@
   raw   원본 3축
   nmag  noise 0.01 g 후 |acc| 1채널         (probe 기본 완화책)
   rot   noise 0.01 g, 3축, 학습 때만 random 3D rotation
+  art   ±2 g clip, 3축, 학습 때만 기기 흔적을 무작위로 입힘 (artifacts.py: 방향, gain, 대역폭, noise, 양자화)
+  artn  art와 같지만 방향(rotation)은 건드리지 않음 (자세 정보 보존)
+
+swap test: 학습이 끝나면 val window의 흔적 하나만 바꿔 넣고 예측이 바뀐 비율(flip)을 잼 (artifacts.SWAPS).
+  flip이 높으면 router가 그 흔적으로 class를 정한다는 뜻. 결과는 router/swap_<cond>.csv
 
 holdout (--holdout): 해당 데이터셋 window의 label을 학습에서 숨김 (입력에서 빼지는 않음. R3/R4는 앞뒤 맥락으로 봄)
   none / wesad (sedentary를 RealWorld로만 학습)
@@ -21,7 +26,7 @@ split (팀 규칙): train으로 학습, val로 epoch·모델·전처리 선정. 
 smoothing (평가 때 모두 causal = 실시간으로 가능한 것만):
   none / hmm (train label 전이행렬로 forward filtering) / hyst (새 class가 3 window(30 s) 연속일 때만 전환)
 
-  python router.py                                   # 전부 (R0–R4 × raw,nmag,rot), val 점수
+  python router.py                                   # 전부 (R0–R4 × raw,nmag,rot,art,artn), val 점수 + swap test
   python router.py --models R3 --prep nmag --final   # 선정한 설정만 test·test_eesm19까지
   python router.py --models R1 R3 --prep nmag --epochs 3
   python router.py --quick                           # Mac 동작 확인용 (하루 일부, 1 epoch)
@@ -36,6 +41,7 @@ import torch, torch.nn as nn, torch.nn.functional as F
 from sklearn.metrics import f1_score
 from common import DERIVED, ROUTER
 from synth import SYNTH
+from artifacts import augment_torch, SWAPS, CLIP
 
 OUT = DERIVED / "router"
 DS_NAMES = ["realworld", "wesad", "bid", "eesm19"]
@@ -74,8 +80,11 @@ def random_rotation(n, device):
     return q.to(device)
 
 
-def prep(x, mode, train):
-    """x: (B, 320, 3) float → (B, C, 320)"""
+def prep(x, mode, train, group=None):
+    """x: (B, 320, 3) float → (B, C, 320). group: 흔적 값을 공유할 묶음 (시퀀스 학습 때 같은 시퀀스)"""
+    if mode in ("art", "artn"):
+        x = augment_torch(x, group, rotate=(mode == "art")) if train else x.clamp(-CLIP, CLIP)
+        return x.transpose(1, 2).contiguous()
     if mode != "raw":
         x = x + NOISE * torch.randn_like(x)
     if mode == "rot" and train:
@@ -253,7 +262,8 @@ def train_nn(name, mode, tr, va, ncls, args, device, log):
                 idx = (st[:, None] + np.arange(T)[None]).ravel()
             else:
                 idx = perm[(it * B) % len(perm):][:B]
-            x = prep(get_batch(Xd, idx, device), mode, True)
+            grp = torch.arange(B, device=device).repeat_interleave(T) if seq else None
+            x = prep(get_batch(Xd, idx, device), mode, True, grp)
             y = ytr[torch.as_tensor(idx, device=device)]
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=use_amp):
                 if seq:
@@ -282,7 +292,9 @@ def run_r0(mode, hold, args, run_dir, splits, log):
     if r.returncode != 0:
         raise RuntimeError(f"r0.py 실패 ({r.returncode}): {r.stderr[-2000:]}")
     log(r.stdout.rstrip())
-    return {s: np.load(run_dir / f"r0_probs_{s}.npy") for s in splits}
+    probs = {s: np.load(run_dir / f"r0_probs_{s}.npy") for s in splits}
+    swaps = {k: np.load(run_dir / f"r0_swap_{k}.npy") for k in SWAPS if (run_dir / f"r0_swap_{k}.npy").exists()}
+    return probs, swaps
 
 
 # ---------------- smoothing ----------------
@@ -330,7 +342,7 @@ def evaluate(P, w, A, classes):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="*", default=["R0", "R1", "R2", "R3", "R4"])
-    ap.add_argument("--prep", nargs="*", default=["raw", "nmag", "rot"])
+    ap.add_argument("--prep", nargs="*", default=["raw", "nmag", "rot", "art", "artn"])
     ap.add_argument("--holdout", nargs="*", default=["none"], choices=list(HOLDOUT_ID))
     ap.add_argument("--cond", default="A", choices=["A", "B"])
     ap.add_argument("--epochs", type=int, default=8)
@@ -363,7 +375,7 @@ def main():
     log(f"train {len(tr0['y'])} windows ({len(tr0['days'])} days), "
         + ", ".join(f"{s} {len(w['y'])}" for s, w in tests.items()))
 
-    rows = []
+    rows, swap_rows = [], []
     for hold in args.holdout:
         tr = dict(tr0); tr["y"] = tr0["y"].copy()
         if HOLDOUT_ID[hold] is not None:
@@ -375,7 +387,7 @@ def main():
                 t0 = time.time()
                 (OUT / run).mkdir(exist_ok=True)
                 if name == "R0":
-                    probs = run_r0(mode, hold, args, OUT / run, eval_splits, log)
+                    probs, swaps = run_r0(mode, hold, args, OUT / run, eval_splits, log)
                     params, macs = np.nan, np.nan
                 else:
                     model, vbest = train_nn(name, mode, tr, va, ncls, args, device, log)
@@ -383,6 +395,13 @@ def main():
                     probs = {s: (predict_seq(model, to_dev_X(w["X"], device), w["days"], mode, device) if seq else
                                  predict_windows(model, to_dev_X(w["X"], device), len(w["y"]), mode, device))
                              for s, w in tests.items()}
+                    srng = np.random.default_rng(args.seed + 1)
+                    swaps = {}
+                    for k, f in SWAPS.items():   # val window의 흔적 하나만 바꿔서 다시 예측
+                        Xs = f(va["X"].astype(np.float32), srng, va["day"]).astype(np.float16)
+                        Xs = to_dev_X(Xs, device)
+                        swaps[k] = (predict_seq(model, Xs, va["days"], mode, device) if seq else
+                                    predict_windows(model, Xs, len(va["y"]), mode, device)); del Xs
                     params = sum(p.numel() for p in model.parameters())
                     macs = count_macs(model.cpu(), in_channels(mode))
                     (OUT / run).mkdir(exist_ok=True); torch.save(model.state_dict(), OUT / run / "model.pt")
@@ -396,7 +415,20 @@ def main():
                         if r["smoothing"] == "none":
                             log(f"    {s}: macroF1 {r['macro_f1']:.3f} acc {r['acc']:.3f} "
                                 + " ".join(f"{dn} {r['acc_' + dn]:.3f}" for dn in DS_NAMES if not np.isnan(r['acc_' + dn])))
+                p0 = probs["val"].argmax(1)
+                for k, Ps in swaps.items():
+                    ps = Ps.argmax(1); m = va["y"] >= 0
+                    r = dict(run=run, cond=args.cond, model=name, prep=mode, holdout=hold, swap=k, quick=args.quick,
+                             macro_f1=macro_f1(va["y"], p0), macro_f1_swap=macro_f1(va["y"], ps),
+                             flip=float((ps[m] != p0[m]).mean()))
+                    for c, cn in enumerate(classes):
+                        mc = va["y"] == c
+                        r[f"flip_{cn}"] = float((ps[mc] != p0[mc]).mean()) if mc.any() else np.nan
+                    swap_rows.append(r)
+                if swaps:
+                    log("    swap flip: " + " ".join(f"{r['swap']} {r['flip']:.3f}" for r in swap_rows if r["run"] == run))
                 pd.DataFrame(rows).to_csv(OUT / f"results_{args.cond}.csv", mode="w", index=False)   # 중간 저장
+                pd.DataFrame(swap_rows).to_csv(OUT / f"swap_{args.cond}.csv", mode="w", index=False)
     df = pd.DataFrame(rows)
     res = OUT / "results.csv"
     df.to_csv(res, mode="a", index=False, header=not res.exists())

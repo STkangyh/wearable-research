@@ -10,6 +10,7 @@ import numpy as np
 import lightgbm as lgb
 from probe import features
 from synth import SYNTH
+from artifacts import augment, clip, SWAPS
 
 NOISE = 0.01
 HOLDOUT_ID = {"none": None, "realworld": 0, "wesad": 1}
@@ -24,6 +25,9 @@ def random_rotation(n, rng):
 
 def feats(X, mode, rng, train):
     X = X.astype(np.float32)
+    if mode in ("art", "artn"):   # 학습 때만 기기 흔적을 무작위로 (artifacts.py), 평가는 ±2 g clip만
+        X = augment(X, rng, None, rotate=(mode == "art")) if train else clip(X)
+        return features(X, mag_only=False)
     if mode != "raw":
         X = X + rng.normal(0, NOISE, X.shape).astype(np.float32)
     if mode == "rot" and train:
@@ -63,6 +67,12 @@ def main():
         X = t["X"][:m]
         P = np.concatenate([clf.predict_proba(feats(X[i:i + 50000], a.mode, rng, False)) for i in range(0, len(X), 50000)])
         np.save(f"{a.out}/r0_probs_{split}.npy", P.astype(np.float32))
+        if split == "val":   # swap test: 흔적 하나만 바꾼 val (rotation은 하루 단위로 같은 회전)
+            day = t["day"][:m]
+            for k, f in SWAPS.items():
+                P = np.concatenate([clf.predict_proba(feats(f(X[i:i + 50000].astype(np.float32), rng, day[i:i + 50000]),
+                                                            a.mode, rng, False)) for i in range(0, len(X), 50000)])
+                np.save(f"{a.out}/r0_swap_{k}.npy", P.astype(np.float32))
 
 
 if __name__ == "__main__":
