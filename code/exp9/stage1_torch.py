@@ -80,7 +80,7 @@ def run_minirocket(tr, va, swaps_X, args, device, log):
             Ftr.append(mr.transform(x).cpu())
     Ftr = torch.cat(Ftr).numpy()
     sc = StandardScaler().fit(Ftr)
-    clf = LogisticRegression(max_iter=300, C=0.1, class_weight="balanced").fit(sc.transform(Ftr), tr["y"][idx])
+    clf = LogisticRegression(max_iter=1000, C=0.1, class_weight="balanced").fit(sc.transform(Ftr), tr["y"][idx])
     log(f"    minirocket: train {len(idx)} windows, {Ftr.shape[1]} features")
     pred = lambda Xd, n: clf.predict_proba(sc.transform(mr_features(mr, Xd, n, device))).astype(np.float32)
     P = {"val": pred(va["X"], len(va["y"]))}

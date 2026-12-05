@@ -88,7 +88,11 @@ def prep(x, mode, train, group=None):
         return x.transpose(1, 2).contiguous()
     if mode == "magart":   # 흔적 augmentation 후 |acc| 1채널 (hierarchical 1단 후보, stage1.py)
         x = augment_torch(x, group, rotate=False) if train else x.clamp(-CLIP, CLIP)
-        return x.norm(dim=-1, keepdim=True).transpose(1, 2).contiguous()
+        m = x.norm(dim=-1, keepdim=True)
+        # window 평균(≈ 1 g)을 뺌. 빼지 않으면 첫 BatchNorm이 큰 직류 위의 아주 작은 변동만 보게 되어
+        # eval-mode running stat이 조금만 어긋나도 sleep을 전혀 예측하지 않는 epoch가 생기고(val F1 0.50↔0.94),
+        # 보정 gain ±2.5%에 예측이 40% 넘게 바뀜. 평균 |acc|는 주로 기기 보정값이라 버려도 됨
+        return (m - m.mean(1, keepdim=True)).transpose(1, 2).contiguous()
     if mode != "raw":
         x = x + NOISE * torch.randn_like(x)
     if mode == "rot" and train:

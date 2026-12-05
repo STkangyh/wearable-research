@@ -208,6 +208,33 @@ sampling 밀도(BID 33–62 samples/s 불규칙)는 window가 이미 32 Hz로 �
 
 `--quick`(50 step) 확인에서 R0의 양자화 flip은 `raw` 0.63, `art` 0.06, `artn` 0.03이었습니다. CNN은 50 step으로는 흔적을 아직 배우지 못해서(raw도 양자화 flip 0) 서버 전체 학습으로 확인해야 합니다.
 
+## 5. Hierarchical router 1단 후보 (`stage1.py`, `stage1_torch.py`)
+
+1단은 항상 켜져 있는 단계입니다. \|acc\| 1채널만 보고 sleep / still / moving을 나눕니다(`ROUTER["S1"]`, 밤중 W는 still). still과 moving의 세부 구분은 2단(3축)이 맡습니다. 모든 후보는 학습 때 기기 흔적을 무작위로 입히고(방향 제외), 평가 때는 ±2 g clip만 합니다.
+
+```bash
+python stage1.py            # 전부 (torch 후보는 stage1_torch.py를 별도 프로세스로 먼저 실행)
+python stage1.py --quick    # Mac 동작 확인
+```
+
+**Mac 결과** (자체 seed 42 split, train 148일 → val 50일, 8 epoch. 서버 팀 split 결과로 바꿀 예정)
+
+| 후보 | 보는 범위 | 크기 | macro F1 (none / hmm) | sleep vs wake F1 | still recall | 전환/h (none) | swap flip 최대 |
+|---|---|---|---|---|---|---|---|
+| feat (LightGBM 300) | window 1개 | leaf 27.9k | 0.820 / 0.867 | 0.804 | 0.58 | 44.7 | 12.6% (lowpass8) |
+| feat_small (LightGBM 20, leaf 8) | window 1개 | leaf 480 | 0.817 / 0.863 | 0.800 | 0.59 | 49.1 | 9.9% |
+| MiniRocket | window 1개 | 덧셈 2.1M | 0.829 / 0.887 | 0.810 | 0.60 | 52.5 | 9.3% |
+| R1 1ch CNN | window 1개 | 14k params, 0.55M MACs | 0.811 / 0.860 | 0.779 | 0.54 | 44.1 | 9.3% |
+| feat_ctx (+ 과거 5분) | 과거 5분 | leaf 27.9k | 0.906 / 0.912 | 0.910 | 0.80 | 13.2 | 5.6% |
+| heur (depth 3 tree) | 과거 5분 | node 15개 | 0.877 / 0.883 | 0.898 | 0.78 | 10.7 | 1.1% |
+| **R3 1ch CNN + GRU** | 하루 (causal) | 39k params, 0.58M MACs | **0.939** / 0.929 | **0.939** | **0.92** | **3.6** | 1.4% |
+
+- **window 1개로는 sleep과 still을 못 나눕니다.** 10 s \|acc\|만 보는 후보 4개는 모델 종류와 크기에 상관없이 F1 0.82 근처, still recall 0.6 근처에서 멈춥니다. 과거 맥락을 넣으면 still recall이 0.8–0.92로 오르고 전환 수도 크게 줄어듭니다.
+- **depth 3 tree(heur)가 비용 대비 가장 좋습니다.** 규칙은 "지금 mag_std > 0.167 g이면 대체로 moving, 아니면 지난 5분 중 정지 window 비율 > 0.865이면 sleep, 아니면 still"입니다. 흔적을 바꿔도 예측이 거의 바뀌지 않습니다(flip ≤ 1.1%).
+- **R3가 정확도는 가장 높습니다.** 하루 전체를 GRU로 이어 봐서 HMM smoothing이 오히려 약간 손해입니다.
+- **주의 (고침):** 위 표의 R1·R3는 수정 전 값입니다. 그때는 epoch마다 val F1이 0.22–0.94로 흔들렸습니다(서버 CUDA에서도 같음). \|acc\|의 1 g 직류 때문에 첫 BatchNorm의 eval-mode running stat이 조금만 어긋나도 sleep을 전혀 예측하지 않았고, 같은 이유로 gain ±2.5%에 R1 예측이 43% 바뀌었습니다. 지금 `magart`는 window마다 \|acc\| 평균을 뺍니다. 수정 후 Mac 재학습에서는 R1 0.78→0.82, R3 0.915→0.939로 꾸준히 오릅니다. 수정 후 결과로 표를 바꿀 예정입니다.
+- window-only 후보의 swap flip은 아직 5–13%입니다. 흔적 augmentation만으로 완전히 끊기지는 않습니다.
+
 ## 관련 pretrained 모델 (2026-11 조사)
 
 | 모델 | 입력 | 공개 | 9번과의 관계 |
