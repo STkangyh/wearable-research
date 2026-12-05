@@ -243,9 +243,9 @@ def macro_f1(y, p):
     return f1_score(y[m], p[m], average="macro") if m.any() else np.nan
 
 
-def train_nn(name, mode, tr, va, ncls, args, device, log):
+def train_nn(name, mode, tr, va, ncls, args, device, log, model=None):
     cin = in_channels(mode)
-    model = build(name, cin, ncls).to(device)
+    model = (model if model is not None else build(name, cin, ncls)).to(device)   # model: router 밖에서 만든 모델 (stage2_torch.py)
     cw = class_weights(tr["y"], ncls).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     Xd = to_dev_X(tr["X"], device); Xv = to_dev_X(va["X"], device)

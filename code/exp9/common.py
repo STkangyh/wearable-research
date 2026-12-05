@@ -49,6 +49,13 @@ ROUTER = {
            "map": {1: 0, 2: 0, 3: 0, 4: 0,
                    0: 1, 13: 1, 15: 1, 16: 1, 20: 1, 21: 1, 22: 1, 23: 1, 24: 1,
                    10: 2, 11: 2, 12: 2, 14: 2, 17: 2}},
+    # hierarchical router 2단 (깨어 있을 때만): still → lying/upright, moving → locomotion/vigorous.
+    # 조건 B에서 sleep을 뺀 4-class (수면 단계는 -1 = 학습 제외, GRU 맥락으로만 봄)
+    "S2": {"classes": ["lying", "upright", "locomotion", "vigorous"],
+           "map": {0: 0, 13: 0,
+                   15: 1, 16: 1, 20: 1, 21: 1, 22: 1, 23: 1, 24: 1,
+                   10: 2, 11: 2, 17: 2,
+                   12: 3, 14: 3}},
 }
 
 

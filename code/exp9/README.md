@@ -26,12 +26,13 @@ export DATA_ROOT=/data/wearable/raw DERIVED_ROOT=/data/wearable/derived/exp9
 
 | 파일 | 내용 |
 |---|---|
-| `common.py` | 경로, 세부 label(`FINE`), router label 매핑(`ROUTER` A/B/S1), resampling |
+| `common.py` | 경로, 세부 label(`FINE`), router label 매핑(`ROUTER` A/B/S1/S2), resampling |
 | `unify.py` | 데이터셋별 loader. `unified/<dataset>/<subject>__<rec>.npz` + `summary_<dataset>.csv` |
 | `synth.py` | subject 단위 split, 합성 하루 레시피, `Assembler`(레시피 → 신호) |
 | `artifacts.py` | 기기 흔적 augmentation(numpy·torch)과 swap test 변환 |
 | `windows.py` | 10 s window 배열, class 통계(`window_stats.csv`), 하루 그림 |
 | `stage1.py`, `stage1_torch.py` | hierarchical router 1단(항상 켜진 단계) 후보 비교. torch 후보는 별도 프로세스 |
+| `stage2.py`, `stage2_torch.py` | hierarchical router 2단(깨어 있을 때 3축) 후보 비교 |
 
 ## 통일 포맷
 
@@ -217,23 +218,57 @@ python stage1.py            # 전부 (torch 후보는 stage1_torch.py를 별도 
 python stage1.py --quick    # Mac 동작 확인
 ```
 
-**Mac 결과** (자체 seed 42 split, train 148일 → val 50일, 8 epoch. 서버 팀 split 결과로 바꿀 예정)
+**서버 결과** (팀 split, train 149일 → val 49일, 8 epoch, 1채널 CNN은 수정 후)
 
 | 후보 | 보는 범위 | 크기 | macro F1 (none / hmm) | sleep vs wake F1 | still recall | 전환/h (none) | swap flip 최대 |
 |---|---|---|---|---|---|---|---|
-| feat (LightGBM 300) | window 1개 | leaf 27.9k | 0.820 / 0.867 | 0.804 | 0.58 | 44.7 | 12.6% (lowpass8) |
-| feat_small (LightGBM 20, leaf 8) | window 1개 | leaf 480 | 0.817 / 0.863 | 0.800 | 0.59 | 49.1 | 9.9% |
-| MiniRocket | window 1개 | 덧셈 2.1M | 0.829 / 0.887 | 0.810 | 0.60 | 52.5 | 9.3% |
-| R1 1ch CNN | window 1개 | 14k params, 0.55M MACs | 0.821 / 0.871 | 0.790 | 0.57 | 45.6 | 10.4% (lowpass8) |
-| feat_ctx (+ 과거 5분) | 과거 5분 | leaf 27.9k | 0.906 / 0.912 | 0.910 | 0.80 | 13.2 | 5.6% |
-| heur (depth 3 tree) | 과거 5분 | node 15개 | 0.877 / 0.883 | 0.898 | 0.78 | 10.7 | 1.1% |
-| **R3 1ch CNN + GRU** | 하루 (causal) | 39k params, 0.58M MACs | **0.944** / 0.938 | **0.949** | **0.90** | **3.7** | 0.9% |
+| feat (LightGBM 300) | window 1개 | leaf 27.9k | 0.855 / 0.898 | 0.832 | 0.65 | 40.4 | 9.0% (gain −2.5%) |
+| feat_small (LightGBM 20, leaf 8) | window 1개 | leaf 480 | 0.848 / 0.895 | 0.825 | 0.66 | 44.6 | 6.2% (lowpass8) |
+| MiniRocket | window 1개 | 덧셈 2.1M | 0.859 / 0.908 | 0.831 | 0.65 | 44.7 | 8.3% (q64) |
+| R1 1ch CNN | window 1개 | 14k params, 0.55M MACs | 0.858 / 0.903 | 0.823 | 0.63 | 38.6 | 8.6% (lowpass8) |
+| feat_ctx (+ 과거 5분) | 과거 5분 | leaf 27.9k | 0.922 / 0.924 | 0.918 | 0.83 | 12.9 | 4.6% |
+| heur (depth 3 tree) | 과거 5분 | node 15개 | 0.889 / 0.892 | 0.902 | 0.81 | 11.1 | 1.0% |
+| **R3 1ch CNN + GRU** | 하루 (causal) | 39k params, 0.58M MACs | **0.944** / 0.933 | **0.935** | **0.91** | **4.0** | 1.3% (q64) |
 
-- **window 1개로는 sleep과 still을 못 나눕니다.** 10 s \|acc\|만 보는 후보 4개는 모델 종류와 크기에 상관없이 F1 0.82 근처, still recall 0.6 근처에서 멈춥니다. 과거 맥락을 넣으면 still recall이 0.8–0.92로 오르고 전환 수도 크게 줄어듭니다.
-- **depth 3 tree(heur)가 비용 대비 가장 좋습니다.** 규칙은 "지금 mag_std > 0.167 g이면 대체로 moving, 아니면 지난 5분 중 정지 window 비율 > 0.865이면 sleep, 아니면 still"입니다. 흔적을 바꿔도 예측이 거의 바뀌지 않습니다(flip ≤ 1.1%).
+Mac(자체 seed 42 split, val 50일)에서도 순위는 같았습니다 (R3 0.944, feat_ctx 0.906, heur 0.877, window 1개 후보 0.82 근처).
+
+- **window 1개로는 sleep과 still을 못 나눕니다.** 10 s \|acc\|만 보는 후보 4개는 모델 종류와 크기(leaf 480부터 0.55M MACs까지)에 상관없이 F1 0.85 근처, still recall 0.63–0.66에서 멈춥니다. 과거 맥락을 넣으면 still recall이 0.81–0.91로 오르고 전환 수도 크게 줄어듭니다.
+- **depth 3 tree(heur)가 비용 대비 가장 좋습니다.** 규칙은 "지금 mag_std > 0.170 g이면 대체로 moving, 아니면 지난 5분 중 정지 window 비율 > 0.864이면 sleep, 아니면 still"입니다(서버. Mac도 거의 같은 값). 흔적을 바꿔도 예측이 거의 바뀌지 않습니다(flip ≤ 1.0%).
 - **R3가 정확도는 가장 높습니다.** 하루 전체를 GRU로 이어 봐서 HMM smoothing이 오히려 약간 손해입니다.
-- **1채널 CNN 수정:** 처음에는 epoch마다 val F1이 0.22–0.94로 흔들렸습니다(서버 CUDA에서도 같음). \|acc\|의 1 g 직류 때문에 첫 BatchNorm의 eval-mode running stat이 조금만 어긋나도 sleep을 전혀 예측하지 않았고, 같은 이유로 gain ±2.5%에 R1 예측이 43% 바뀌었습니다(서버). 지금 `magart`는 window마다 \|acc\| 평균을 뺍니다. 표의 R1·R3는 수정 후 값입니다. epoch별 val F1이 R3 0.915→0.944로 꾸준히 오르고, gain flip은 R1 9.3% → 0.7%, R3 0.6% → 0.1%로 줄었습니다.
-- window-only 후보의 swap flip은 아직 5–13%입니다. 흔적 augmentation만으로 완전히 끊기지는 않습니다.
+- **1채널 CNN 수정:** 처음에는 epoch마다 val F1이 0.22–0.94로 흔들렸습니다(Mac MPS, 서버 CUDA 모두). \|acc\|의 1 g 직류 때문에 첫 BatchNorm의 eval-mode running stat이 조금만 어긋나도 sleep을 전혀 예측하지 않았고, 같은 이유로 gain ±2.5%에 R1 예측이 43–44% 바뀌었습니다. 지금 `magart`는 window마다 \|acc\| 평균을 뺍니다. 서버에서 수정 후 R1의 gain flip은 43–44% → 0.4–0.5%, R3는 0.8–1.8% → 0.1%로 줄었고, R3 F1은 0.944로 같습니다.
+- **남은 병목은 BID 밤중 W와 sleep입니다.** 데이터셋별 정확도(서버, 수정 전 R3 포함)는 RealWorld·WESAD가 맥락을 보면 0.92–0.99까지 오르지만, BID는 모든 후보가 0.88–0.90에서 멈춥니다. 깨어 누워 있는 것과 자는 것은 \|acc\|만으로 구분이 어렵습니다(actigraphy의 sleep/wake 한계).
+- window 1개 후보의 swap flip은 아직 6–9%입니다(8 Hz low-pass를 걸면 still이, 양자화를 걸면 sleep이 주로 바뀜). 흔적 augmentation만으로 완전히 끊기지는 않습니다.
+
+## 6. Hierarchical router 2단 후보 (`stage2.py`, `stage2_torch.py`)
+
+2단은 깨어 있을 때만 켜지는 3축 단계입니다. still이면 lying / upright, moving이면 locomotion / vigorous를 나눕니다(`ROUTER["S2"]`). 학습 때 흔적 augmentation은 방향을 건드리지 않는 `artn`을 씁니다(자세가 곧 lying/upright 정보라서). `R3@art`만 방향까지 무작위로 돌린 대조군입니다.
+
+**still branch는 데이터셋과 거의 겹칩니다.** val에서 lying의 83%가 BID 밤중 W이고, upright의 90%가 WESAD입니다. 그래서 전체 lying vs upright 정확도(`still_bacc`)는 기기를 보고 맞혀도 높게 나옵니다. 같은 기기 안에서 비교할 수 있는 RealWorld lying vs sitting·standing(`rw_still_bacc`, val 8,262 window)을 핵심 지표로 봅니다.
+
+```bash
+python stage2.py            # 전부 (torch 후보는 stage2_torch.py를 별도 프로세스로 먼저 실행). 1단 R3 결과가 있으면 연결 점수도
+python stage2.py --quick    # Mac 동작 확인
+```
+
+**Mac 결과** (자체 seed 42 split, train 148일 → val 50일, 8 epoch. 깨어 있는 window 기준. 서버 결과로 바꿀 예정)
+
+| 후보 | 보는 범위 | 크기 | 4-class F1 | still bacc | **RealWorld still bacc** | moving bacc | 1단 R3와 연결한 5-class F1 (1단 정답일 때) |
+|---|---|---|---|---|---|---|---|
+| feat3 (LightGBM 300) | window 1개 | leaf 37k | 0.892 | 0.925 | 0.771 | 0.943 | 0.855 (0.930) |
+| feat3_ctx (+ 과거 5분) | 과거 5분 | leaf 37k | 0.900 | 0.930 | **0.789** | 0.954 | 0.859 (0.938) |
+| R1 TinyCNN | window 1개 | 15k, 0.59M MACs | 0.852 | 0.871 | 0.746 | 0.931 | 0.844 (0.916) |
+| R3 TinyCNN + GRU | 하루 | 40k, 0.61M MACs | **0.906** | 0.902 | 0.663 | 0.934 | **0.861** (0.947) |
+| R3s TinyCNN + SSM | 하루 | 27k, 0.60M MACs | 0.884 | 0.888 | 0.594 | 0.936 | 0.850 (0.928) |
+| B1 μBi-ConvLSTM | window 1개 | 6k, 0.47M MACs | 0.847 | 0.838 | 0.653 | 0.936 | 0.838 (0.903) |
+| B3 μBi-ConvLSTM + GRU | 하루 | 25k, 0.49M MACs | 0.892 | 0.865 | 0.542 | 0.916 | 0.847 (0.928) |
+| R3@art (방향도 무작위) | 하루 | 40k, 0.61M MACs | 0.809 | 0.709 | 0.526 | **0.977** | 0.778 (0.881) |
+
+- **하루를 보는 모델일수록 still branch에서 데이터셋을 배웁니다.** R3·B3는 WESAD를 upright로 99% 맞히지만, 같은 기기 안 lying vs upright는 0.54–0.66으로 우연(0.5)에 가깝습니다. "긴 착석 세션 = WESAD = upright", "밤 = BID = lying" 같은 맥락으로 맞히는 것으로 보입니다. 같은 기기 안 값은 feature 모델(0.77–0.79)이 가장 높습니다.
+- **encoder와 시간 모델 선택은 큰 차이를 내지 않습니다.** SSM은 GRU보다 낫지 않았고, μBi-ConvLSTM은 TinyCNN보다 params가 적지만(6k vs 15k) 정확도도 조금 낮습니다.
+- **방향 정보는 branch마다 역할이 반대입니다.** 방향을 무작위로 돌리면 still branch는 우연 수준(0.53)으로 떨어지지만, moving branch는 0.934 → 0.977로 가장 좋아집니다. still head는 방향을 쓰고, moving head는 방향에 무관하게(rotation augmentation) 학습하는 것이 맞아 보입니다.
+- **기기 흔적 swap flip은 신경망 모두 1% 이하**, feature 모델 2–5%입니다. rotation flip(60% 안팎)은 자세가 바뀌므로 정상입니다.
+- **1단 오류의 비용**: 1단이 정답일 때 5-class F1 0.947(R3)이 실제 1단 R3와 연결하면 0.861로 떨어집니다. 대부분 BID 밤중 W와 sleep의 혼동입니다(5절).
+- 3축 R3도 epoch마다 val F1이 0.75–0.91로 흔들렸습니다. 표는 val best epoch라 낙관적일 수 있습니다.
 
 ## 관련 pretrained 모델 (2026-11 조사)
 
