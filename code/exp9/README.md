@@ -430,6 +430,103 @@ python stage2_axes_rep.py              # 20회, Mac 약 10분, 서버 약 10분
 - **결정: still branch의 기본 전처리는 canon3**로 합니다. BID 부호 반전과 WESAD subject별 방향 맞춤을 적용하고 3축 feature는 그대로 씁니다. cross는 arm_signed3와 같으면서 BID를 잃지 않고, 근거가 문서와 label 없는 걷기 구간이라 순환 논리가 없습니다.
 - 서버의 RealWorld만 학습 결과는 아직 README에 넣지 않았습니다.
 
+## 7. 연결 검증, 구조 비교, 최종 평가 (2026-12-06)
+
+출처는 Notion 「2026-12-06 결과」 페이지입니다. 이 실험의 코드와 출력은 이 저장소에 없고, 숫자는 페이지의 표와 confusion 그림에서 옮겼습니다. 검산이 가능한 숫자는 모두 맞았습니다(Cross, BA, 오류 건수 등).
+
+### 7-1. canon3 still head를 1단 R3에 연결 (val, split 1개)
+
+| 지표 | base | canon3 | 차이 |
+|---|---|---|---|
+| RealWorld still bacc | 0.772 | 0.867 | +0.095 |
+| RealWorld lying recall | 0.835 | 0.996 | +0.162 |
+| RealWorld upright recall | 0.709 | 0.737 | +0.028 |
+| BID W → lying | 0.980 | 0.961 | −0.019 |
+| WESAD → upright | 0.880 | 0.892 | +0.012 |
+| cross | 0.851 | 0.897 | +0.046 |
+
+- 1단 R3와 연결해도 canon3가 base보다 좋습니다. 6-2의 반복 실험과 방향이 같습니다.
+- 개선은 대부분 lying에서 나옵니다. upright recall은 0.74에 머뭅니다.
+- split 1개 결과입니다. 6-2에서 효과 크기가 subject 구성에 따라 크게 흔들렸으므로 방향만 봅니다.
+
+### 7-2. class를 어디까지 합칠지 (5 / 4 / 3-class)
+
+| 지표 | 5-class | 4-class (lying + upright → still) | 3-class (+ locomotion + vigorous → moving) |
+|---|---|---|---|
+| accuracy | 0.894 | 0.932 | 0.933 |
+| balanced accuracy | 0.886 | **0.959** | 0.948 |
+| macro F1 | 0.871 | **0.952** | 0.944 |
+| Cohen κ | 0.827 | 0.878 | 0.877 |
+
+- 5-class 오류 19,443건 중 7,028건(36.2%)이 lying ↔ upright 혼동입니다. 둘을 합치면 오류가 12,415건으로 줄어듭니다.
+- 결론: 핵심 router는 sleep / still / moving 3-class로 두고, 자세가 필요할 때만 2단 head를 씁니다.
+- 주의: 점수만 보면 lying과 upright만 합친 4-class가 3-class보다 높습니다. moving head는 이미 0.99 이상이라 locomotion과 vigorous를 합칠 이유는 이 표에 없습니다. 3-class를 고른 근거는 "1단 R3가 이미 3-class"라는 구조적 이유입니다.
+
+### 7-3. flat 3-class vs hierarchical (val)
+
+| 모델 | 구조 | macro F1 | still recall | 전환/h |
+|---|---|---|---|---|
+| flat window | 10 s feature, LightGBM | 0.855 | 0.654 | 40.4 |
+| flat context | + 과거 5분 feature, LightGBM | 0.922 | 0.831 | 13.1 |
+| hierarchical binary | 같은 context feature, sleep/wake → still/moving 2단 LightGBM | 0.921 | 0.806 | 11.7 |
+| **R3** | \|acc\| 1채널 CNN + causal GRU | **0.944** | **0.914** | **4.0** |
+| hierarchical oracle | sleep/wake 정답을 준 가상 평가 | 0.984 | 0.992 | 5.1 |
+
+- **같은 feature에서 flat과 hierarchical의 차이는 0.001입니다.** 구조보다 과거 맥락이 중요합니다(flat window → flat context +0.068).
+- R3가 실제 모델 중 가장 좋고 전환도 window 모델보다 약 90% 적습니다. 핵심 router로 R3를 유지합니다.
+- oracle이 0.984이므로 남은 오류는 대부분 sleep / wake 판단(BID 밤중 W)에서 나옵니다.
+- 회의 결정("정규화 후 flat vs hierarchical")의 답입니다. hierarchical 구조 자체로 얻는 이득은 없고, 이득은 맥락에서 나옵니다.
+
+### 7-4. BID에서 HR 추가 (val, BID만)
+
+| 입력 | macro F1 | BA | wake recall |
+|---|---|---|---|
+| ACC | 0.574 | 0.646 | 0.530 |
+| HR | 0.492 | 0.576 | 0.519 |
+| ACC + HR | 0.572 | 0.642 | 0.521 |
+| ACC + context | 0.630 | 0.729 | 0.675 |
+| ACC + HR + context | 0.641 | 0.738 | 0.680 |
+
+- HR을 단순히 더하면 오르지 않습니다. 맥락을 넣었을 때 크게 오르고(+0.056), 그 위에 HR은 +0.012입니다.
+- 결론: ACC 기반 R3를 유지하고 HR은 나중에 보조 정보로 씁니다.
+
+### 7-5. 최종 R3 test와 EESM19 external
+
+R3를 train(563,954 window)으로 다시 학습하고, val(187,375 window) macro F1이 가장 높은 epoch(8 epoch 중)을 골라 `final_R3_router.pt`로 저장했습니다. test와 EESM19는 이 가중치를 고정한 채 한 번만 평가했습니다.
+
+| 평가 | 결과 |
+|---|---|
+| test macro F1 / BA / accuracy / κ | 0.952 / 0.947 / 0.953 / 0.912 |
+| test recall (sleep / still / moving) | 0.972 / 0.924 / 0.944 |
+| test BID wake recall | 0.539 |
+| test WESAD moving recall | 0.222 |
+| EESM19 포함 합성 하루 macro F1 | 0.960 |
+| EESM19 구간 accuracy | 0.949 |
+| EESM19 sleep / wake macro F1 | 0.909 (sleep recall 0.968, wake recall 0.858) |
+
+- val에서 고른 R3가 처음 보는 subject와 처음 보는 데이터셋에서도 유지됩니다.
+- 약한 곳은 BID wake(0.54)와 WESAD moving(0.22)입니다. WESAD moving은 window 수가 적을 수 있어 개수를 같이 봐야 합니다.
+
+### 7-6. EESM19 걷기 기준 방향 판정 (탐색)
+
+6-2의 WESAD 방법(10 s window, 보행 주파수 1.4–2.6 Hz, 대역 비율 > 0.5)을 EESM19(GENEActiv)에 적용했습니다. 판정 조건은 걷기 후보 6개 이상, recording 2개 이상, **Y축** \|중앙값\| ≥ 0.5, 부호 일치율 ≥ 90%, recording 간 같은 부호입니다.
+
+- 20명 모두 걷기 후보가 있었지만 조건을 만족한 사람은 0명이었습니다(Y축 성분 부족 17명, 부호 불일치 3명).
+- 결론: 방향 보정은 보류합니다. R3는 회전과 부호에 무관한 \|acc\|를 쓰므로 영향이 없습니다.
+- **주의 (재확인 필요)**: 걷기 중 중력 방향 그림에서 음수가 크게 나온 축은 Y보다 **X**인 사람이 많습니다(sub-001 −0.64, sub-010 −0.57, sub-013 −0.50, sub-017 −0.50, sub-018 −0.90). 걸을 때 손 쪽 축이 음수가 되는 WESAD와 같은 패턴입니다. GENEActiv의 전완 축이 X일 수 있으므로, 기기 문서로 축을 확인하거나 X축으로 다시 판정해야 합니다. 또 세 축이 모두 0.5보다 작은 사람도 많아서, 수면 기록의 "걷기 후보"에 걷기가 아닌 구간이 섞였을 수 있습니다. 이 판정은 still head를 EESM19에 쓸 때만 필요합니다.
+
+### 7-7. 현재 최종 구성
+
+| 항목 | 선택 |
+|---|---|
+| 핵심 router | sleep / still / moving, R3 (\|acc\| 1채널, window 평균 제거, 1D CNN + causal GRU) |
+| 미래 정보 | 쓰지 않음 (window가 끝난 뒤의 데이터 미사용) |
+| still head | canon3 + LightGBM, lying / upright (선택적) |
+| moving head | R1, locomotion / vigorous (선택적) |
+| HR | 나중에 보조 정보로 |
+| EESM19 방향 보정 | 보류 (7-6 주의 참고) |
+| 주요 지표 | macro F1, BA, class별 recall |
+
 ## 관련 pretrained 모델 (2026-11 조사)
 
 | 모델 | 입력 | 공개 | 9번과의 관계 |
