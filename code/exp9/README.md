@@ -642,6 +642,8 @@ FOLLOWUP_ROOT=<Drive의 10_router_followup> DERIVED_ROOT=<Drive의 derived/exp9_
 
 v1 router가 고른 branch의 expert만 실행했을 때 downstream 성능과 비용을 always-on, oracle routing과 비교했습니다. router는 다시 학습하지 않고 v1 예측을 그대로 씁니다. **밤중 W는 still이 맡습니다.** 밤에 router가 sleep이 아니라고 하면 W로 봅니다.
 
+**출처**: router 예측만 Astrago(12-06 v1, Drive `10_router_followup/results/`)의 것입니다. window 재생성, EESM19 label 파일 추가와 unify, expert 학습·평가는 모두 Mac에서 했습니다(2026-12-09). 이후 작업은 Astrago에서 만든 데이터만 쓰기로 해서, 이 절은 Mac 결과로 남겨 둡니다.
+
 ```bash
 DERIVED_ROOT=<derived/exp9_teamsplit> python expert_eval.py                  # val, test, test_eesm19
 DERIVED_ROOT=<derived/exp9_teamsplit> python expert_eval.py --splits val     # val만
