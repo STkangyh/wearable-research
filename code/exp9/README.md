@@ -39,6 +39,7 @@ export DATA_ROOT=/data/wearable/raw DERIVED_ROOT=/data/wearable/derived/exp9
 | `check_v1.py` | v1(최종 R3) 지표 검산: WESAD moving 경계, BID 오류 몫, subject 단위 bootstrap CI (7-8) |
 | `team_split/` | 서버 팀 split (`subject_splits.csv`, seed 42) |
 | `eesm19_axis_recheck.py` | EESM19 걷기 기준 방향을 X / Y / Z 축으로 다시 판정 (7-6) |
+| `expert_eval.py`, `expert_eval_results/` | v1 router 뒤에 expert를 붙인 downstream 성능과 비용 (always-on / oracle / R3), 결과 CSV (8절) |
 
 ## 통일 포맷
 
@@ -636,6 +637,74 @@ FOLLOWUP_ROOT=<Drive의 10_router_followup> DERIVED_ROOT=<Drive의 derived/exp9_
 - 학습 설정: seed 0, 8 epoch, batch 512, seq_len 60(10분), lr 2e-3, mode `magart`, 조건 S1. val macro F1이 가장 높은 epoch 5(0.9519)를 골랐습니다(`10_final_R3_training.log`).
 - `final_router_config.json`에는 `stage1_checkpoint_available: false`, `independent_test_completed: false`로 남아 있습니다. 최종 평가 전에 쓴 파일이라 그렇고, 실제로는 checkpoint가 있고 test도 끝났습니다.
 - 팀 split은 [`team_split/subject_splits.csv`](team_split/subject_splits.csv)에 넣었습니다(seed 42, 60/20/20, EESM19 external). 같은 seed여도 Mac의 자체 split과 subject 구성이 다르니, 서버 결과를 재현할 때는 이 파일을 씁니다.
+
+## 8. Expert·cost 평가 (2026-12-09, `expert_eval.py`)
+
+v1 router가 고른 branch의 expert만 실행했을 때 downstream 성능과 비용을 always-on, oracle routing과 비교했습니다. router는 다시 학습하지 않고 v1 예측을 그대로 씁니다. **밤중 W는 still이 맡습니다.** 밤에 router가 sleep이 아니라고 하면 W로 봅니다.
+
+```bash
+DERIVED_ROOT=<derived/exp9_teamsplit> python expert_eval.py                  # val, test, test_eesm19
+DERIVED_ROOT=<derived/exp9_teamsplit> python expert_eval.py --splits val     # val만
+```
+
+**준비**
+- 팀 split window를 Mac에서 다시 만들었습니다(`synth/days_*.json` + `unified/`, 약 2.4 GB). label 순서가 서버의 v1 예측과 val 187,375 / test 180,199 / EESM19 310,932개 모두 같습니다.
+- EESM19는 Mac에 2명분만 있어서 나머지 18명의 actigraphy·scoring·diary를 받았습니다(`download_data.sh` label 모드, 3.4 GB, `_derived/raw_extra/`). `data/`는 건드리지 않았습니다.
+- window마다 원본 recording의 위치를 찾아 BID HR, WESAD EDA·TEMP·BVP를 붙였습니다(과거 구간만 씀).
+
+**expert** (모두 LightGBM, 팀 still head와 같은 설정: 300 trees, lr 0.05, balanced. train split만으로 학습, 하이퍼파라미터 선택 없음)
+
+| expert | 언제 실행 | 입력 | 출력 |
+|---|---|---|---|
+| sleep | route = sleep | \|acc\| feature + 과거 5·15분 맥락. `+HR`은 BID HR 추가 | NREM / REM |
+| posture | route = still | 12-06 `still_canon3.joblib` 그대로 | lying / upright |
+| activity | route = moving | RealWorld 3축 feature | walking / running / climbingup / climbingdown / jumping |
+| stress | route = still | \|acc\| + WESAD EDA·TEMP·BVP (PPG·EDA는 이때만 켬) | stress / non-stress |
+| sleep3 (비교용) | 밤 내내 | sleep과 같음 | W / NREM / REM. sleep expert가 W까지 맡는 경우 |
+
+**downstream 성능** (test, macro F1. 괄호는 subject bootstrap 95% CI 2,000회, 차이는 같은 resample에서 계산)
+
+| 과제 | oracle routing | R3 routing | 차이 (oracle − R3) | R3 W recall |
+|---|---|---|---|---|
+| 밤 W / NREM / REM, BID 9명 | 0.692 [0.638, 0.732] | 0.539 [0.468, 0.599] | **0.153 [0.127, 0.178]** | 0.539 |
+| 같은 과제, sleep expert +HR | 0.729 [0.663, 0.781] | 0.575 [0.494, 0.635] | **0.154 [0.129, 0.178]** | 0.539 |
+| 밤 W / NREM / REM, EESM19 20명 | 0.662 [0.652, 0.673] | 0.599 [0.586, 0.611] | 0.063 [0.055, 0.074] | 0.858 |
+| RealWorld 7-class (자세 2 + 활동 5), 3명 | 0.761 [0.619, 0.837] | 0.743 [0.560, 0.832] | 0.018 [0.005, 0.058] | |
+| WESAD stress vs non-stress, 3명 | 0.847 [0.714, 1.000] | 0.847 [0.714, 0.999] | 0.000 [0.000, 0.001] | |
+
+- always-on은 모든 expert 출력이 있으므로 정확도를 oracle routing과 같게 봅니다(상한).
+- val도 같은 모습입니다. BID 밤 차이 0.149 [0.135, 0.164], RealWorld 0.006, WESAD 0.000.
+- **routing 손실은 거의 다 BID 밤에서 납니다.** BID에서 R3의 W recall이 0.54라 W의 절반이 sleep expert로 가서 NREM·REM이 됩니다. sleep → wake 오류로 sleep window가 W로 처리되는 것도 같이 들어 있습니다(7-8). HR은 sleep expert 안에서만 쓰여서 이 손실을 줄이지 못합니다.
+- 활동과 스트레스는 손실이 거의 없습니다. WESAD는 99.6%가 still로 route되어 stress expert가 거의 항상 실행됩니다.
+
+**sleep expert가 W까지 맡으면** (sleep3, 밤 내내 실행. 차이는 R3 routing − sleep3)
+
+| 평가 | R3 routing | sleep3 | 차이 |
+|---|---|---|---|
+| BID | 0.539 | 0.464 | 0.075 [0.052, 0.092] |
+| BID +HR | 0.575 | 0.515 | 0.060 [0.040, 0.076] |
+| EESM19 | 0.599 | 0.308 | 0.291 [0.268, 0.315] |
+
+- 세 경우 모두 sleep expert가 W를 맡는 쪽이 더 나쁩니다. EESM19에서는 sleep3의 W recall이 0.993이지만 kappa가 0.127입니다. BID에서 배운 W 판단이 다른 기기로 옮겨지지 않습니다.
+- 그래서 **밤중 W는 still(router)이 맡는 지금 구성을 유지합니다.** 남은 손실은 router의 BID sleep / wake 판단을 고쳐야 줄어듭니다(다음 할 일 4).
+
+**비용** (test 합성 하루 500 h, 전체 window 기준. 비율은 window 중 해당 expert·센서가 켜진 몫)
+
+| 전략 | sleep expert, HR | posture | stress expert, PPG·EDA | activity | 밤중 PPG·EDA | router | expert tree 평가 / window |
+|---|---|---|---|---|---|---|---|
+| always-on | 100% | 100% | 100% | 100% | 100% | 없음 | 2,400 |
+| oracle | 55.8% | 36.3% | 36.3% | 6.8% | 8.8% | 없음 | 488 |
+| R3 | 57.2% | 36.1% | 36.1% | 6.7% | 7.3% | 0.58M MACs | 489 |
+
+- R3 routing은 always-on보다 expert 연산이 약 4.9배 적고, PPG·EDA는 36%, HR은 57%만 켭니다. 호출률은 oracle과 거의 같습니다.
+- 밤중 W를 still이 맡으므로 밤 window의 7.3%(EESM19 합성 하루에서는 16.5%)에서 stress expert와 PPG·EDA가 켜집니다. 밤에는 stress expert를 끄는 규칙을 둘지는 따로 정합니다.
+- tree 평가 수는 LightGBM tree 개수 합(활동 expert는 5-class라 1,500)이고, router MAC과 같은 단위로 비교할 수 없습니다.
+
+**주의**
+- expert는 기본 LightGBM이라 절대값은 낮습니다(BID REM F1 0.44–0.50, EESM19 0.23). 이 절은 routing 방식 사이의 상대 비교만 봅니다.
+- RealWorld, WESAD test는 3명씩이라 CI가 넓습니다.
+- HR은 BID에만 있습니다. EESM19 밤은 IMU만 씁니다.
+- test_eesm19 합성 하루의 낮 부분은 test와 같은 RealWorld·WESAD subject라 night만 평가했습니다.
 
 ## 관련 pretrained 모델 (2026-11 조사)
 
