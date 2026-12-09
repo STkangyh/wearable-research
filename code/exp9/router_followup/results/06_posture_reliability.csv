@@ -1,0 +1,11 @@
+model,dataset,posture,n_windows,recall,label_type
+Existing_R3,RealWorld,Lying,2451,0.012647898816809465,ground_truth_activity
+Existing_R3,RealWorld,Upright,5411,0.9120310478654593,ground_truth_activity
+Existing_R3,WESAD,Lying,1,0.0,proxy_label
+Existing_R3,WESAD,Upright,48741,0.9605465624422971,proxy_label
+Existing_R3,BID,Lying,13989,0.9429551790692687,proxy_label
+canon3,RealWorld,Lying,2451,0.996328029375765,ground_truth_activity
+canon3,RealWorld,Upright,5411,0.7373868046571799,ground_truth_activity
+canon3,WESAD,Lying,1,0.0,proxy_label
+canon3,WESAD,Upright,48741,0.8918159249912805,proxy_label
+canon3,BID,Lying,13989,0.9611123025234113,proxy_label

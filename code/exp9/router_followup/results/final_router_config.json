@@ -1,0 +1,23 @@
+{
+  "architecture": "hierarchical_router",
+  "source_commit": "f264dcb",
+  "stage1": "R3",
+  "still": "canon3",
+  "moving": "R1_art_moving",
+  "selection_split": "validation",
+  "window_seconds": 10,
+  "sampling_hz": 32,
+  "classes": [
+    "Sleep",
+    "Lying",
+    "Upright",
+    "Locomotion",
+    "Vigorous"
+  ],
+  "seed": 0,
+  "still_model": "still_canon3.joblib",
+  "still_train_cap_per_class": 30000,
+  "stage1_checkpoint_available": false,
+  "moving_checkpoint_available": false,
+  "independent_test_completed": false
+}

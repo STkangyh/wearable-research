@@ -1,0 +1,17 @@
+file,exists,size_mb
+/data/wearable/router-followup/01_existing_router_review.ipynb,True,0.062
+/data/wearable/router-followup/02_still_head_improvement.ipynb,True,0.149
+/data/wearable/router-followup/03_router_structure_analysis.ipynb,True,0.296
+/data/wearable/router-followup/04_router_hr_improvement.ipynb,True,0.089
+/data/wearable/router-followup/05_router_final_evaluation.ipynb,True,0.076
+/data/wearable/10_router_followup/models/final_R3_router.pt,True,0.16
+/data/wearable/10_router_followup/models/still_canon3.joblib,True,1.009
+/data/wearable/10_router_followup/results/03_still_head_integration.csv,True,0.001
+/data/wearable/10_router_followup/results/04_router_validation_summary.csv,True,0.0
+/data/wearable/10_router_followup/results/07_router_structure.csv,True,0.0
+/data/wearable/10_router_followup/results/08_router3_comparison.csv,True,0.001
+/data/wearable/10_router_followup/results/09_hr_comparison.csv,True,0.001
+/data/wearable/10_router_followup/results/10_final_test_summary.csv,True,0.0
+/data/wearable/10_router_followup/results/10_final_dataset_summary.csv,True,0.001
+/data/wearable/wearable-research/code/exp9/README.md,True,0.04
+/data/wearable/derived/exp9_teamsplit/team_split/subject_splits.csv,True,0.002

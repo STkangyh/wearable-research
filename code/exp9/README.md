@@ -35,6 +35,9 @@ export DATA_ROOT=/data/wearable/raw DERIVED_ROOT=/data/wearable/derived/exp9
 | `stage2.py`, `stage2_torch.py` | hierarchical router 2단(깨어 있을 때 3축) 후보 비교 |
 | `stage2_heads.py` | 2단을 still head·moving head로 따로 학습 (still은 RealWorld만 학습한 버전 포함), 1단과 연결 |
 | `axes.py`, `stage2_axes.py`, `stage2_axes_rep.py` | 기기별 축·부호 맞추기, still head의 기기 간 전이 실험 (`_rep`: subject 재분할 20회 반복) |
+| `router_followup/` | 12-06 서버 노트북 7개(출력 제거)와 요약 CSV. 연결 검증, 구조 비교, HR, 최종 R3 평가, EESM19 방향 (7절) |
+| `check_v1.py` | v1(최종 R3) 지표 검산: WESAD moving 경계, BID 오류 몫, subject 단위 bootstrap CI (7-8) |
+| `team_split/` | 서버 팀 split (`subject_splits.csv`, seed 42) |
 
 ## 통일 포맷
 
@@ -428,11 +431,35 @@ python stage2_axes_rep.py              # 20회, Mac 약 10분, 서버 약 10분
 - 같은 기기 안 bacc도 두 곳 모두 base보다 높습니다(서버 0.746 → 0.805/0.827, Mac 0.719 → 0.763/0.782). 기기마다 축이 다를 때 생기던 기기 shortcut이 줄어든 것으로 보입니다.
 - 두 변형의 차이는 BID입니다. arm_signed3는 BID W → lying이 서버 0.929, Mac 0.926으로 base보다 0.04–0.05 낮습니다. canon3는 base와 거의 같습니다(0.967/0.971).
 - **결정: still branch의 기본 전처리는 canon3**로 합니다. BID 부호 반전과 WESAD subject별 방향 맞춤을 적용하고 3축 feature는 그대로 씁니다. cross는 arm_signed3와 같으면서 BID를 잃지 않고, 근거가 문서와 label 없는 걷기 구간이라 순환 논리가 없습니다.
-- 서버의 RealWorld만 학습 결과는 아직 README에 넣지 않았습니다.
+
+**서버 반복 (같은 log, RealWorld만 학습 → 시계로 전이, 20회)**
+
+| 변형 | cross | base 대비 (좋았던 비율, 1위 횟수) | BID W → lying | WESAD → upright | 같은 기기 안 bacc |
+|---|---|---|---|---|---|
+| base | 0.675 ± 0.076 | — (1회) | 0.525 | 0.478 | 0.848 |
+| canon | 0.724 ± 0.067 | +0.049 (95%) | 0.726 | 0.470 | 0.849 |
+| canon2 (다수 기준) | 0.769 ± 0.052 | +0.094 (95%) | 0.719 | 0.660 | 0.848 |
+| arm_signed (다수 기준) | 0.794 ± 0.046 | +0.119 (95%, 3회) | 0.616 | 0.803 | 0.879 |
+| **canon3 (걷기 기준)** | 0.787 ± 0.049 | +0.112 (95%, 4회) | **0.728** | 0.718 | 0.851 |
+| **arm_signed3 (걷기 기준)** | **0.817** ± 0.041 | **+0.142 (95%, 11회)** | 0.618 | **0.889** | **0.881** |
+
+- RealWorld만 학습할 때 축 맞추기 효과는 서버가 Mac보다 큽니다. canon3는 base 대비 서버 +0.112, Mac +0.067입니다.
+- 서버에서는 arm_signed3가 canon3보다 cross가 0.03 높습니다. Mac은 canon3가 0.009 높았습니다. 차이는 전부 WESAD → upright(0.889 vs 0.718)에서 나옵니다. 대신 BID W → lying은 0.618로 canon3(0.728)보다 0.11 낮습니다. Mac과 같은 trade-off입니다.
+- 결정(canon3)은 바꾸지 않습니다. 실제로 쓰는 전체 학습에서는 둘의 cross가 같고, canon3만 BID를 잃지 않습니다.
 
 ## 7. 연결 검증, 구조 비교, 최종 평가 (2026-12-06)
 
-출처는 Notion 「2026-12-06 결과」 페이지입니다. 이 실험의 코드와 출력은 이 저장소에 없고, 숫자는 페이지의 표와 confusion 그림에서 옮겼습니다. 검산이 가능한 숫자는 모두 맞았습니다(Cross, BA, 오류 건수 등).
+출처는 Notion 「2026-12-06 결과」 페이지와 서버 노트북입니다. 노트북 7개는 출력을 지우고 [`router_followup/`](router_followup/)에 넣었고, 요약 CSV는 `router_followup/results/`에 있습니다. 노트북은 commit `f264dcb`의 `code/exp9` 모듈(`router.py`, `stage2*.py`)을 import해서 돌았습니다. 가중치와 예측 npz는 Drive 백업 `wearable_backup/10_router_followup/`에만 두고, hash는 7-8절에 적었습니다. 검산이 가능한 숫자는 모두 맞았습니다(Cross, BA, 오류 건수 등).
+
+| 노트북 | 내용 | 절 |
+|---|---|---|
+| `01_existing_router_review` | 기존 결과·환경 점검 | — |
+| `02_still_head_improvement` | base / canon3 / arm_signed3 still head를 R3에 연결 | 7-1 |
+| `03_router_structure_analysis` | 5/4/3-class, flat vs hierarchical, oracle | 7-2, 7-3 |
+| `04_router_hr_improvement` | BID HR 추가 | 7-4 |
+| `05_router_final_evaluation` | 최종 R3 재학습, test·EESM19 1회 평가 | 7-5 |
+| `06_backup_and_documentation` | 백업 목록 점검 | — |
+| `07_eesm19_orientation_check` | EESM19 걷기 기준 방향 판정 | 7-6 |
 
 ### 7-1. canon3 still head를 1단 R3에 연결 (val, split 1개)
 
@@ -474,7 +501,7 @@ python stage2_axes_rep.py              # 20회, Mac 약 10분, 서버 약 10분
 
 - **같은 feature에서 flat과 hierarchical의 차이는 0.001입니다.** 구조보다 과거 맥락이 중요합니다(flat window → flat context +0.068).
 - R3가 실제 모델 중 가장 좋고 전환도 window 모델보다 약 90% 적습니다. 핵심 router로 R3를 유지합니다.
-- oracle이 0.984이므로 남은 오류는 대부분 sleep / wake 판단(BID 밤중 W)에서 나옵니다.
+- oracle이 0.984이므로 남은 오류는 대부분 sleep / wake 판단에서 나옵니다. R3 예측으로 직접 나눠 보면 BID sleep/wake 오류가 93%입니다(7-8).
 - 회의 결정("정규화 후 flat vs hierarchical")의 답입니다. hierarchical 구조 자체로 얻는 이득은 없고, 이득은 맥락에서 나옵니다.
 
 ### 7-4. BID에서 HR 추가 (val, BID만)
@@ -496,16 +523,17 @@ R3를 train(563,954 window)으로 다시 학습하고, val(187,375 window) macro
 
 | 평가 | 결과 |
 |---|---|
-| test macro F1 / BA / accuracy / κ | 0.952 / 0.947 / 0.953 / 0.912 |
+| test macro F1 / BA / accuracy / κ | 0.952 [0.934, 0.965] / 0.947 / 0.953 / 0.912 |
 | test recall (sleep / still / moving) | 0.972 / 0.924 / 0.944 |
-| test BID wake recall | 0.539 |
-| test WESAD moving recall | 0.222 |
+| test BID wake recall | 0.539 [0.451, 0.629] |
+| test WESAD moving recall | 0.222 (**9 window, 합성 경계 artifact**. 7-8) |
 | EESM19 포함 합성 하루 macro F1 | 0.960 |
 | EESM19 구간 accuracy | 0.949 |
-| EESM19 sleep / wake macro F1 | 0.909 (sleep recall 0.968, wake recall 0.858) |
+| EESM19 sleep / wake macro F1 | 0.909 [0.894, 0.922] (sleep recall 0.968, wake recall 0.858 [0.815, 0.898]) |
 
 - val에서 고른 R3가 처음 보는 subject와 처음 보는 데이터셋에서도 유지됩니다.
-- 약한 곳은 BID wake(0.54)와 WESAD moving(0.22)입니다. WESAD moving은 window 수가 적을 수 있어 개수를 같이 봐야 합니다.
+- 대괄호는 subject 단위 bootstrap 95% CI입니다(7-8).
+- 약한 곳은 BID wake(0.54)입니다. WESAD moving 0.22는 모델의 약점이 아니라 합성 하루 경계에서 생긴 숫자입니다(7-8).
 
 ### 7-6. EESM19 걷기 기준 방향 판정 (탐색)
 
@@ -526,6 +554,72 @@ R3를 train(563,954 window)으로 다시 학습하고, val(187,375 window) macro
 | HR | 나중에 보조 정보로 |
 | EESM19 방향 보정 | 보류 (7-6 주의 참고) |
 | 주요 지표 | macro F1, BA, class별 recall |
+
+### 7-8. v1 검산 (2026-12-09, `check_v1.py`)
+
+12-06의 최종 R3를 **v1**로 고정합니다. 새로 학습하지 않고 저장된 예측만 다시 읽었습니다. 이 검산은 Codex(gpt-6.2-astra) 검토에서 나온 질문에 답한 것입니다.
+
+```bash
+FOLLOWUP_ROOT=<Drive의 10_router_followup> DERIVED_ROOT=<Drive의 derived/exp9_teamsplit> python check_v1.py
+```
+
+(`DERIVED_ROOT`에서는 `synth/days_*.json`만 씁니다. 기본값은 저장소 아래 `_derived/`.)
+
+**WESAD moving 0.222**
+- test에서 WESAD moving window는 **9개**(8일)뿐이고, 9개 모두 ±1 window 안에 다른 dataset이나 다른 날의 경계가 있습니다.
+- S1에서 WESAD label은 모두 still이라, WESAD에는 원래 moving이 없습니다. window의 dataset은 가운데 sample로, label은 window 안의 최빈값으로 정해서(`windows.py`), 합성 경계에서 둘이 어긋난 window입니다.
+- 결론: 모델의 약점이 아닙니다. 보고할 때는 빼거나 각주로 처리합니다. 합성 경계 window를 평가에서 빼는 규칙은 v2에서 정합니다.
+
+**oracle과의 차이 분해** (val, 기존 R3 예측 `08_router3_predictions.npz`)
+
+| 고친 오류 | macro F1 |
+|---|---|
+| 없음 (R3) | 0.944 |
+| BID W → sleep만 (5,259개) | 0.966 |
+| still ↔ moving만 (499개) | 0.952 |
+| BID sleep ↔ wake 전부 (11,508개) | **0.991** |
+| sleep ↔ wake 전부 (11,905개) | 0.992 |
+
+- R3 오류 12,404개 중 **92.8%가 BID sleep ↔ wake**입니다. 방향은 양쪽입니다. W → sleep이 5,259개, sleep → wake가 6,249개로 오히려 더 많습니다.
+- 그래서 병목은 "밤중 W를 못 잡는 것"만이 아니라 "BID 수면 중 움직임을 깨어 있음으로 보는 것"도 같은 크기입니다. sleep → wake 오류는 sleep window가 sleep expert에 가지 않는다는 뜻이라 downstream 손실이 더 클 수 있습니다.
+- hierarchical oracle(0.984)은 R3가 아니라 LightGBM 2단 모델입니다. 위 표는 R3 예측 자체를 고친 값이라 더 직접적인 분해입니다.
+
+**subject 단위 bootstrap 95% CI** (dataset마다 subject를 따로 복원추출, 1,000회)
+
+| 평가 | 지표 | 값 [95% CI] |
+|---|---|---|
+| test (RealWorld 3, WESAD 3, BID 9명) | macro F1 | 0.951 [0.934, 0.965] |
+| | BID wake recall | 0.539 [0.451, 0.629] |
+| | BID sleep / wake macro F1 | 0.777 [0.742, 0.815] |
+| | RealWorld moving recall | 0.945 [0.847, 0.998] |
+| EESM19 합성 하루 (EESM19 20명) | macro F1 | 0.960 [0.944, 0.970] |
+| | EESM19 sleep / wake macro F1 | 0.909 [0.894, 0.922] |
+| | EESM19 wake recall | 0.858 [0.815, 0.898] |
+
+- test의 RealWorld·WESAD는 3명씩이라 그쪽 지표의 CI가 넓습니다.
+- BID wake recall은 CI 상한도 0.63이라, 0.54가 우연히 낮게 나온 값은 아닙니다.
+
+**평가 원칙 (v2부터)**
+- 위 test 숫자를 v1 최종으로 고정합니다. test에서 본 약점(BID sleep/wake)을 고친 v2는 val로만 고르고, 같은 test로 다시 잰 점수에는 "test 약점 확인 후 재평가"라고 표시합니다.
+- EESM19를 보고 정한 축 규칙의 결과는 exploratory로 따로 적습니다.
+
+**v1 파일** (Drive `wearable_backup/10_router_followup/`, 저장소에는 없음. SHA-256 앞 16자리)
+
+| 파일 | SHA-256 |
+|---|---|
+| `models/final_R3_router.pt` | `f0f70953d0aa549e` |
+| `models/still_canon3.joblib` | `7034dd44aeb6fae6` |
+| `models/still_base.joblib` | `73c3fde57b2acf60` |
+| `models/still_arm_signed3.joblib` | `15f836d2ded78a96` |
+| `models/flat_context.joblib` | `5ad9bd23d0b564e6` |
+| `models/hierarchical_binary.joblib` | `c1de4ca9d20408d6` |
+| `results/10_R3_test_predictions.npz` | `d0ee142c4c3ae1ca` |
+| `results/10_R3_test_eesm19_predictions.npz` | `0e642246d3b1c22f` |
+| `results/08_router3_predictions.npz` | `20d68ef3d2ae6049` |
+
+- 학습 설정: seed 0, 8 epoch, batch 512, seq_len 60(10분), lr 2e-3, mode `magart`, 조건 S1. val macro F1이 가장 높은 epoch 5(0.9519)를 골랐습니다(`10_final_R3_training.log`).
+- `final_router_config.json`에는 `stage1_checkpoint_available: false`, `independent_test_completed: false`로 남아 있습니다. 최종 평가 전에 쓴 파일이라 그렇고, 실제로는 checkpoint가 있고 test도 끝났습니다.
+- 팀 split은 [`team_split/subject_splits.csv`](team_split/subject_splits.csv)에 넣었습니다(seed 42, 60/20/20, EESM19 external). 같은 seed여도 Mac의 자체 split과 subject 구성이 다르니, 서버 결과를 재현할 때는 이 파일을 씁니다.
 
 ## 관련 pretrained 모델 (2026-11 조사)
 
