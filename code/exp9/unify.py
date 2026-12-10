@@ -100,7 +100,7 @@ def bid_one(subject, night):
 
 
 # ---------------- EESM19: GENEActiv 100 Hz g, PSG 30 s epoch (ses-001~004) ----------------
-EESM_MAP = {1: 0, 2: 4, 3: 1, 4: 2, 5: 3}   # 1=W 2=REM 3=N1 4=N2 5=N3 (추정 매핑), 7=artifact → -1
+EESM_MAP = {1: 0, 2: 4, 3: 1, 4: 2, 5: 3}   # 1=W 2=REM 3=N1 4=N2 5=N3 (OpenNeuro ds005185 task-sleep_events.json), 6=A 7=Artefact 8=Unscored → -1
 
 def eesm19_jobs():   # 받은 피험자 전부. PSG label은 ses-001~004에만 있음
     return [(p.name, ses) for p in sorted(EESM_ROOT.glob("sub-*")) for ses in [1, 2, 3, 4]

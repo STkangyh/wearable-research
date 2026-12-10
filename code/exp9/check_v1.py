@@ -8,7 +8,7 @@
   FOLLOWUP_ROOT  10_router_followup/ (results/*.npz)
   DERIVED_ROOT   derived/exp9_teamsplit/ (synth/days_*.json만 씀)
 
-  python check_v1.py [--boot 2000]
+  python check_v1.py [--boot 1000]
 """
 import argparse
 import json
@@ -117,7 +117,7 @@ def boot_ci(split, n_boot, rng):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--boot", type=int, default=2000)
+    ap.add_argument("--boot", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
     wesad_moving(np.load(RES / "10_R3_test_predictions.npz"))
