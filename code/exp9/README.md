@@ -37,6 +37,7 @@ export DATA_ROOT=/data/wearable/raw DERIVED_ROOT=/data/wearable/derived/exp9
 | `axes.py`, `stage2_axes.py`, `stage2_axes_rep.py` | 기기별 축·부호 맞추기, still head의 기기 간 전이 실험 (`_rep`: subject 재분할 20회 반복) |
 | `router_followup/` | 12-06 서버 노트북 7개(출력 제거)와 요약 CSV. 연결 검증, 구조 비교, HR, 최종 R3 평가, EESM19 방향 (7절) |
 | `check_v1.py` | v1(최종 R3) 지표 검산: WESAD moving 경계, BID 오류 몫, subject 단위 bootstrap CI (7-8) |
+| `v1_figures.py`, `v1_figures/` | v1 보고서용 figure 4개: 합성 하루 timeline, test 오류 분해, BID subject별 recall, 밤 시간·W 종류별 wake recall (7-9) |
 | `team_split/` | 서버 팀 split (`subject_splits.csv`, seed 42) |
 | `eesm19_axis_recheck.py` | EESM19 걷기 기준 방향을 X / Y / Z 축으로 다시 판정 (7-6) |
 | `expert_eval.py`, `expert_eval_results/` | v1 router 뒤에 expert를 붙인 downstream 성능과 비용 (always-on / oracle / R3), 결과 CSV (8절) |
@@ -637,6 +638,46 @@ FOLLOWUP_ROOT=<Drive의 10_router_followup> DERIVED_ROOT=<Drive의 derived/exp9_
 - 학습 설정: seed 0, 8 epoch, batch 512, seq_len 60(10분), lr 2e-3, mode `magart`, 조건 S1. val macro F1이 가장 높은 epoch 5(0.9519)를 골랐습니다(`10_final_R3_training.log`).
 - `final_router_config.json`에는 `stage1_checkpoint_available: false`, `independent_test_completed: false`로 남아 있습니다. 최종 평가 전에 쓴 파일이라 그렇고, 실제로는 checkpoint가 있고 test도 끝났습니다.
 - 팀 split은 [`team_split/subject_splits.csv`](team_split/subject_splits.csv)에 넣었습니다(seed 42, 60/20/20, EESM19 external). 같은 seed여도 Mac의 자체 split과 subject 구성이 다르니, 서버 결과를 재현할 때는 이 파일을 씁니다.
+
+### 7-9. v1 figure와 BID wake 오류의 위치 (2026-12-10, `v1_figures.py`)
+
+팀 보고서에 넣을 figure 4개를 그렸습니다. 7-8과 같이 Astrago에 저장된 최종 R3 test 예측(`10_R3_test_predictions.npz`)과 서버 `synth/days_test.json`만 다시 읽고, 새로 학습하지 않았습니다. 그림 안 글자는 보고서에 맞춰 영어입니다.
+
+```bash
+FOLLOWUP_ROOT=<Drive의 10_router_followup> DERIVED_ROOT=<Drive의 derived/exp9_teamsplit> python v1_figures.py   # 결과: v1_figures/
+```
+
+- 합성 하루 안에서 window j는 j × 320 sample에서 시작합니다. 밤의 시작은 그 밤의 첫 labeled window입니다.
+- BID subject는 원래 ID 대신 wake recall이 높은 순서로 **Subject 1–9**라고 씁니다(figure A와 C가 같은 번호). 원래 ID와의 대응은 script를 실행하면 콘솔에만 나옵니다.
+- 검산: BID W window는 subject별, 시간대별, 종류별 합계가 모두 9,737개입니다. 오류 분해의 합계는 전체 오류 8,451개와 같습니다.
+
+| figure | 내용 | 주요 숫자 |
+|---|---|---|
+| [A](v1_figures/fig1_timeline.png) | 합성 하루 1개의 정답, R3 예측, P(sleep) | test_034 (Subject 8): BID wake recall 0.52, 예측 전환 3.3회/h |
+| [B](v1_figures/fig2_error_breakdown.png) | 최종 test 오류 분해 | BID W → sleep 4,492개(53.2%), sleep → still 2,797개(33.1%), RealWorld moving → still 680개(8.0%) |
+| [C](v1_figures/fig3_bid_subjects.png) | BID test subject 9명의 wake / sleep recall | wake 0.35–0.79, sleep은 9명 모두 0.94 이상 |
+| [D](v1_figures/fig4_bid_wake_timing.png) | 밤 시작 후 시간, W 종류별 wake recall | 아래 표 |
+
+**최종 R3의 오류 분해** (7-8 표는 기존 R3 val 예측입니다)
+
+| R3 예측 | 오류 | BID W → sleep | BID sleep → wake | 둘의 몫 |
+|---|---|---|---|---|
+| 기존 R3, val | 12,404 | 5,259 | 6,249 | 92.8% |
+| 최종 R3, val | 10,623 | 6,163 | 3,647 | 92.3% |
+| 최종 R3, test | 8,451 | 4,492 | 2,800 | 86.3% |
+
+**BID wake recall 0.539는 두 종류의 W를 섞은 값입니다** (test, subject bootstrap 95% CI 1,000회)
+
+| W 종류 | window | wake recall [95% CI] |
+|---|---|---|
+| 잠들기 전 (첫 sleep epoch 전) | 5,191 | **0.888** [0.795, 0.974] |
+| 수면 중 깬 구간 (WASO) | 4,227 | **0.149** [0.083, 0.217] |
+| 마지막 기상 후 | 319 | 0.019 [0.000, 0.043] |
+
+- 밤 시작 후 첫 1시간의 recall은 0.84이고, 1시간이 지나면 0.14 이하입니다. **R3는 수면 중에 깨는 것을 거의 잡지 못합니다.** v2에서 고칠 대상은 WASO입니다.
+- **잠들기 전 0.89는 합성 경계 덕을 봅니다.** 낮 → 밤 경계 뒤 15분 안의 W는 recall이 1.00입니다(0–5분 1,259개, 5–15분 1,919개). 낮의 still 상태가 GRU에 남아 이어지는 것으로 보입니다. 15분 이후는 0.72(15–30분), 0.69(30분 이후)입니다. 실제 연속 기록에서는 더 낮을 수 있습니다.
+- **sleep → wake 오류는 잠든 직후에 몰려 있습니다.** 2,800개 중 59%가 첫 sleep epoch 뒤 10분 안, 25%가 10–30분입니다. 7-8에서 기존 R3를 보고 쓴 "수면 중 움직임을 깨어 있음으로 본다"보다는 **잠드는 시점을 늦게 따라가는 onset lag**가 주된 원인입니다.
+- wake recall의 subject 간 차이(0.35–0.79)가 크지만, sleep recall은 모두 0.94 이상입니다. 평균 0.539는 몇 명이 끌어내린 값이 아닙니다.
 
 ## 8. Expert·cost 평가 (2026-12-09, `expert_eval.py`)
 
