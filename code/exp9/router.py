@@ -258,7 +258,8 @@ def train_nn(name, mode, tr, va, ncls, args, device, log, model=None):
     ytr = torch.as_tensor(tr["y"], device=device)
     dstart = np.array([s for s, e in tr["days"] if e - s >= T]); dlen = np.array([e - s for s, e in tr["days"] if e - s >= T])
     rng = np.random.default_rng(args.seed)
-    use_amp = device.type == "cuda"
+    # bf16 autocast는 compute capability 8 이상 GPU(A100, L4 등)에서만. T4(7.5)는 fp32로 학습
+    use_amp = device.type == "cuda" and torch.cuda.get_device_capability(device)[0] >= 8
     best, best_state = -1, None
     for ep in range(args.epochs):
         model.train(); t0 = time.time(); tot = 0
